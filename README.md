@@ -32,3 +32,7 @@ content/              게임 콘텐츠 데이터 (JSON)
 ```
 
 개발 규칙은 [AGENTS.md](AGENTS.md)를 따른다.
+
+## 라이선스
+
+[MIT](LICENSE). 포함된 외부 에셋의 출처와 라이선스는 [CREDITS.md](CREDITS.md)에 있다.
