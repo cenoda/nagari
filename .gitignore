@@ -1,0 +1,17 @@
+# Dependencies / build output
+node_modules
+dist
+dist-ssr
+/target/
+
+# Tauri generated
+/src-tauri/gen/schemas
+
+# Logs
+*.log
+
+# Local env / editor
+*.local
+.idea
+.vscode/*
+.DS_Store

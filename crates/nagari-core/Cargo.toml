@@ -1,0 +1,8 @@
+[package]
+name = "nagari-core"
+description = "NAGARI game core: all game logic and world state. Must not depend on Tauri."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
