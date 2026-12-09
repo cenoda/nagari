@@ -352,12 +352,18 @@ function actionChoice(action: ActionView): Choice {
   if (action.costKrw > 0) {
     meta.push(`${moneyFormatter.format(action.costKrw)}원`);
   }
+  // 닫힌 안내는 코어가 준 문장을 그대로 쓰고, 돈 부족 안내로 덮지 않는다.
+  const warning = action.open
+    ? action.canAfford
+      ? undefined
+      : "돈이 모자란다"
+    : (action.closedReason ?? undefined);
   return {
     label: action.name,
     meta: meta.join(" · "),
     hint: action.description,
-    warning: action.canAfford ? undefined : "돈이 모자란다",
-    locked: !action.canAfford,
+    warning,
+    locked: !action.open || !action.canAfford,
     run: () => invoke<GameView>("perform_action", { actionId: action.id }),
   };
 }

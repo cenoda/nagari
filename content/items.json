@@ -57,6 +57,26 @@
       "description": "어깨에 메는 천 가방. 자주 쓰는 물건을 넣어 다닌다.",
       "slot": "bag",
       "capacity": 4
+    },
+    {
+      "id": "halfbeak",
+      "name": "학공치",
+      "description": "손바닥만 한 학공치. 방파제 끝에서 올린 은빛 가느다란 몸이다."
+    },
+    {
+      "id": "rockfish",
+      "name": "볼락",
+      "description": "울퉁불퉁한 볼락. 테트라포드 틈에서 나온 탓인지 몸이 차갑다."
+    },
+    {
+      "id": "black_rockfish",
+      "name": "우럭",
+      "description": "입이 크고 몸집이 단단한 우럭. 방파제 밑 바위에 붙어 살던 놈이다."
+    },
+    {
+      "id": "black_sea_bream",
+      "name": "감성돔",
+      "description": "은빛 비늘이 고운 감성돔. 좀처럼 낚싯줄을 물지 않는 귀한 손님이다."
     }
   ],
   "starter": [

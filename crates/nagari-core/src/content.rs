@@ -177,6 +177,75 @@ impl Content {
                     )));
                 }
             }
+            if let Some(requirement) = &action.requires_item
+                && items.get(&requirement.id).is_none()
+            {
+                return Err(ContentError::Validation(format!(
+                    "행동 '{}'이(가) 존재하지 않는 아이템 '{}'을(를) 요구한다",
+                    action.id, requirement.id
+                )));
+            }
+            for consume in [&action.success.consume_items, &action.failure.consume_items]
+                .into_iter()
+                .flatten()
+            {
+                if items.get(&consume.id).is_none() {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'이(가) 존재하지 않는 아이템 '{}'을(를) 소비한다",
+                        action.id, consume.id
+                    )));
+                }
+            }
+            for row in &action.catch_table {
+                if items.get(&row.id).is_none() {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'의 어획표에 존재하지 않는 아이템 '{}'이(가) 있다",
+                        action.id, row.id
+                    )));
+                }
+                if row.weight < 1 {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'의 어획표 '{}' 가중치가 1 미만이다: {}",
+                        action.id, row.id, row.weight
+                    )));
+                }
+            }
+            if !action.catch_table.is_empty()
+                && action
+                    .catch_table
+                    .iter()
+                    .map(|row| i64::from(row.weight))
+                    .sum::<i64>()
+                    <= 0
+            {
+                return Err(ContentError::Validation(format!(
+                    "행동 '{}'의 어획표 가중치 합이 0이다",
+                    action.id
+                )));
+            }
+            match (action.opens_at_hour, action.closes_at_hour) {
+                (Some(opens), Some(closes)) => {
+                    if opens > 23 || closes > 23 {
+                        return Err(ContentError::Validation(format!(
+                            "행동 '{}'의 영업 시각이 0~23 범위를 벗어났다",
+                            action.id
+                        )));
+                    }
+                    if opens >= closes {
+                        return Err(ContentError::Validation(format!(
+                            "행동 '{}'의 여는 시각({opens})이 닫는 시각({closes})보다 앞서지 않는다",
+                            action.id
+                        )));
+                    }
+                }
+                (None, None) => {}
+                _ => {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'의 영업 시각은 여는 시각과 닫는 시각을 함께 적어야 한다",
+                        action.id
+                    )));
+                }
+            }
         }
 
         Ok(Self {
@@ -508,5 +577,136 @@ mod tests {
 
         // 마을회관 보급품이 데이터에 있다.
         assert!(content.items.get("cotton_underwear").is_some());
+
+        // Phase 3: 어획표와 매매·요리 행동이 데이터에 있다.
+        for fish in ["halfbeak", "rockfish", "black_rockfish", "black_sea_bream"] {
+            assert!(content.items.get(fish).is_some(), "생선 누락: {fish}");
+        }
+        let shore_fishing = content
+            .action("shore_fishing")
+            .expect("방파제 낚시 행동이 있어야 한다");
+        assert_eq!(shore_fishing.catch_table.len(), 4);
+        assert_eq!(shore_fishing.success.money_krw, 0);
+
+        for (id, price) in [
+            ("sell_halfbeak", 1_500),
+            ("sell_rockfish", 3_500),
+            ("sell_black_rockfish", 8_000),
+            ("sell_black_sea_bream", 20_000),
+        ] {
+            let action = content
+                .action(id)
+                .unwrap_or_else(|| panic!("판매 행동 누락: {id}"));
+            assert_eq!(action.success.money_krw, price);
+            assert_eq!(action.opens_at_hour, Some(8));
+            assert_eq!(action.closes_at_hour, Some(18));
+            assert!(action.requires_item.is_some());
+        }
+        for (id, hunger) in [
+            ("cook_halfbeak", -12),
+            ("cook_rockfish", -18),
+            ("cook_black_rockfish", -25),
+            ("cook_black_sea_bream", -25),
+        ] {
+            let action = content
+                .action(id)
+                .unwrap_or_else(|| panic!("요리 행동 누락: {id}"));
+            assert_eq!(action.success.hunger, hunger);
+            assert_eq!(action.opens_at_hour, None);
+            assert_eq!(action.closes_at_hour, None);
+        }
+        assert_eq!(
+            content.action("mart_noodles").unwrap().opens_at_hour,
+            Some(8)
+        );
+    }
+
+    fn with_catch_table(table: &str) -> String {
+        ACTIONS.replace(
+            "\"chance_modifiers\": [",
+            &format!("\"catch_table\": {table},\n                \"chance_modifiers\": ["),
+        )
+    }
+
+    #[test]
+    fn accepts_a_valid_catch_table() {
+        let json =
+            with_catch_table("[ { \"id\": \"rope\", \"weight\": 62, \"skill_bonus\": -4 } ]");
+        let content = Content::from_json(ZONES, LOCATIONS, &json, ITEMS).unwrap();
+        assert_eq!(content.action("rest").unwrap().catch_table.len(), 1);
+    }
+
+    #[test]
+    fn rejects_catch_item_that_is_not_an_item() {
+        let json = with_catch_table("[ { \"id\": \"ghost\", \"weight\": 10 } ]");
+        let error = Content::from_json(ZONES, LOCATIONS, &json, ITEMS).unwrap_err();
+        assert!(matches!(error, ContentError::Validation(_)));
+    }
+
+    #[test]
+    fn rejects_catch_weight_below_one() {
+        let json = with_catch_table("[ { \"id\": \"rope\", \"weight\": 0 } ]");
+        let error = Content::from_json(ZONES, LOCATIONS, &json, ITEMS).unwrap_err();
+        assert!(matches!(error, ContentError::Validation(_)));
+    }
+
+    fn with_hours(opens: &str, closes: &str) -> String {
+        ACTIONS.replace(
+            "\"base_success_chance\": 100,",
+            &format!(
+                "\"base_success_chance\": 100,\n                \"opens_at_hour\": {opens},\n                \"closes_at_hour\": {closes},"
+            ),
+        )
+    }
+
+    #[test]
+    fn accepts_a_complete_opening_window() {
+        let content = Content::from_json(ZONES, LOCATIONS, &with_hours("8", "18"), ITEMS).unwrap();
+        let def = content.action("rest").unwrap();
+        assert_eq!(def.opens_at_hour, Some(8));
+        assert_eq!(def.closes_at_hour, Some(18));
+    }
+
+    #[test]
+    fn rejects_half_set_inverted_and_out_of_range_hours() {
+        let half = ACTIONS.replace(
+            "\"base_success_chance\": 100,",
+            "\"base_success_chance\": 100,\n                \"opens_at_hour\": 8,",
+        );
+        assert!(matches!(
+            Content::from_json(ZONES, LOCATIONS, &half, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
+        for (opens, closes) in [("18", "8"), ("8", "8"), ("8", "24")] {
+            let broken = with_hours(opens, closes);
+            assert!(
+                matches!(
+                    Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err(),
+                    ContentError::Validation(_)
+                ),
+                "{opens}~{closes} 시각은 거부되어야 한다"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_required_and_consumed_items() {
+        let required = ACTIONS.replace(
+            "\"chance_modifiers\": [",
+            "\"requires_item\": { \"id\": \"ghost\", \"count\": 1 },\n                \"chance_modifiers\": [",
+        );
+        assert!(matches!(
+            Content::from_json(ZONES, LOCATIONS, &required, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
+
+        let consumed = ACTIONS.replace(
+            "\"success\": { \"message\": \"쉬었다\", \"stress\": -5 }",
+            "\"success\": { \"message\": \"쉬었다\", \"consume_items\": [ { \"id\": \"ghost\", \"count\": 1 } ] }",
+        );
+        assert!(matches!(
+            Content::from_json(ZONES, LOCATIONS, &consumed, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
     }
 }

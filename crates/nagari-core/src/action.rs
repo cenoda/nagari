@@ -43,8 +43,61 @@ pub struct ActionDef {
     /// 스탯·기술·특성에 따른 성공 확률 보정.
     #[serde(default)]
     pub chance_modifiers: Vec<ChanceModifier>,
+    /// 성공 판정 뒤에 한 번 더 굴리는 어획표. 비어 있으면 아무것도 더 주지 않는다.
+    #[serde(default)]
+    pub catch_table: Vec<CatchRow>,
+    /// 이 행동을 하려면 들고 있어야 하는 물건. 착용한 물건은 세지 않는다.
+    #[serde(default)]
+    pub requires_item: Option<ItemCount>,
+    /// 여는 시각(0~23시). `closes_at_hour`와 함께 있어야 한다.
+    #[serde(default)]
+    pub opens_at_hour: Option<u32>,
+    /// 닫는 시각(0~23시). 이 시각부터는 닫혀 있다.
+    #[serde(default)]
+    pub closes_at_hour: Option<u32>,
     pub success: ActionOutcome,
     pub failure: ActionOutcome,
+}
+
+impl ActionDef {
+    /// 주어진 시각(0~23)에 이 행동을 할 수 있는지. 시각 제한이 없으면 늘 열려 있다.
+    pub fn is_open_at(&self, hour: u32) -> bool {
+        match (self.opens_at_hour, self.closes_at_hour) {
+            (Some(opens), Some(closes)) => opens <= hour && hour < closes,
+            _ => true,
+        }
+    }
+
+    /// 닫혀 있을 때 보여 줄 코어 문구. 열려 있으면 `None`.
+    pub fn closed_reason(&self, hour: u32) -> Option<String> {
+        if self.is_open_at(hour) {
+            return None;
+        }
+        self.opens_at_hour
+            .map(|opens| format!("{opens:02}:00에 연다"))
+    }
+
+    /// 어획표의 유효 가중치. 어업 기술이 높을수록 비싼 물고기의 무게가 는다.
+    pub fn catch_weights(&self, player: &Player) -> Vec<u32> {
+        let fishing = i64::from(player.skill("fishing"));
+        self.catch_table
+            .iter()
+            .map(|row| {
+                let raw = i64::from(row.weight) + fishing * i64::from(row.skill_bonus);
+                u32::try_from(raw.max(0)).unwrap_or(u32::MAX)
+            })
+            .collect()
+    }
+}
+
+/// 어획표 한 줄.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CatchRow {
+    pub id: String,
+    pub weight: i32,
+    /// 어업 기술 1포인트당 가중치 변화. 음수면 기술이 높을수록 덜 잡힌다.
+    #[serde(default)]
+    pub skill_bonus: i32,
 }
 
 /// 성공 확률 보정 한 줄.
@@ -82,15 +135,18 @@ pub struct ActionOutcome {
     pub skill_gain: Option<SkillGain>,
     /// 결과로 얻는 아이템. 개수만큼 인스턴스가 생긴다.
     #[serde(default)]
-    pub grant_items: Vec<ItemGrant>,
+    pub grant_items: Vec<ItemCount>,
+    /// 결과로 소비하는 아이템. uid가 낮은 것부터 빠진다.
+    #[serde(default)]
+    pub consume_items: Vec<ItemCount>,
     /// 참이면 착용 중인 속옷 내구도를 최대치로 되돌린다.
     #[serde(default)]
     pub restore_worn_underwear: bool,
 }
 
-/// 결과로 얻는 아이템 한 줄.
+/// 아이템 id와 개수 한 줄.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ItemGrant {
+pub struct ItemCount {
     pub id: String,
     #[serde(default)]
     pub count: u32,
@@ -213,6 +269,7 @@ mod tests {
             muscle: 0,
             skill_gain: None,
             grant_items: Vec::new(),
+            consume_items: Vec::new(),
             restore_worn_underwear: false,
         }
     }
@@ -228,6 +285,10 @@ mod tests {
             base_minutes: 10,
             base_success_chance: base_chance,
             chance_modifiers: modifiers,
+            catch_table: Vec::new(),
+            requires_item: None,
+            opens_at_hour: None,
+            closes_at_hour: None,
             success: outcome("성공"),
             failure: outcome("실패"),
         }
@@ -344,5 +405,64 @@ mod tests {
         assert_eq!(ModifierSource::parse("stat:money"), None);
         assert_eq!(ModifierSource::parse("magic:fire"), None);
         assert_eq!(ModifierSource::parse("skill:"), None);
+    }
+
+    fn catch_table_action() -> ActionDef {
+        let mut def = action(100, Vec::new());
+        def.catch_table = vec![
+            CatchRow {
+                id: "halfbeak".to_string(),
+                weight: 62,
+                skill_bonus: -4,
+            },
+            CatchRow {
+                id: "rockfish".to_string(),
+                weight: 24,
+                skill_bonus: 1,
+            },
+            CatchRow {
+                id: "black_rockfish".to_string(),
+                weight: 10,
+                skill_bonus: 2,
+            },
+            CatchRow {
+                id: "black_sea_bream".to_string(),
+                weight: 4,
+                skill_bonus: 1,
+            },
+        ];
+        def
+    }
+
+    #[test]
+    fn catch_weights_follow_the_fishing_skill() {
+        let def = catch_table_action();
+        let mut player = Player::starter();
+        player.skills.insert("fishing".to_string(), 0);
+        assert_eq!(def.catch_weights(&player), vec![62, 24, 10, 4]);
+        player.skills.insert("fishing".to_string(), 2);
+        assert_eq!(def.catch_weights(&player), vec![54, 26, 14, 6]);
+        player.skills.insert("fishing".to_string(), 10);
+        assert_eq!(def.catch_weights(&player), vec![22, 34, 30, 14]);
+        // 어업 16 이상이면 학공치 무게가 0으로 잘린다.
+        player.skills.insert("fishing".to_string(), 16);
+        assert_eq!(def.catch_weights(&player)[0], 0);
+    }
+
+    #[test]
+    fn opening_hours_are_half_open() {
+        let mut def = action(100, Vec::new());
+        assert!(def.is_open_at(3));
+        assert_eq!(def.closed_reason(3), None);
+
+        def.opens_at_hour = Some(8);
+        def.closes_at_hour = Some(18);
+        assert!(!def.is_open_at(7));
+        assert!(def.is_open_at(8));
+        assert!(def.is_open_at(17));
+        assert!(!def.is_open_at(18));
+        assert!(!def.is_open_at(23));
+        assert_eq!(def.closed_reason(7).as_deref(), Some("08:00에 연다"));
+        assert_eq!(def.closed_reason(17), None);
     }
 }

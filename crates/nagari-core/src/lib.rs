@@ -13,7 +13,7 @@ pub mod time;
 pub mod weather;
 pub mod world;
 
-pub use action::{ActionDef, ActionOutcome, ChanceModifier, ItemGrant};
+pub use action::{ActionDef, ActionOutcome, CatchRow, ChanceModifier, ItemCount};
 pub use content::{Content, ContentError};
 pub use item::{ITEM_SLOTS, Inventory, ItemDef, ItemInstance, ItemSlot, Items, StarterItem};
 pub use player::{Player, VitalKind, VitalLevel, Vitals};

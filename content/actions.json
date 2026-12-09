@@ -163,6 +163,8 @@
       "cost_krw": 6000,
       "base_minutes": 20,
       "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
       "chance_modifiers": [],
       "success": {
         "message": "국물까지 비웠다. 속이 든든해지고 손끝이 따뜻해진다.",
@@ -259,9 +261,14 @@
         { "source": "skill:fishing", "per_point": 5 },
         { "source": "trait:sea_legs", "per_point": 5 }
       ],
+      "catch_table": [
+        { "id": "halfbeak", "weight": 62, "skill_bonus": -4 },
+        { "id": "rockfish", "weight": 24, "skill_bonus": 1 },
+        { "id": "black_rockfish", "weight": 10, "skill_bonus": 2 },
+        { "id": "black_sea_bream", "weight": 4, "skill_bonus": 1 }
+      ],
       "success": {
-        "message": "입질이 왔다. 손바닥만 한 고기를 두 마리 올렸다.",
-        "money_krw": 9000,
+        "message": "입질이 왔다. 손바닥만 한 고기를 한 마리 올렸다.",
         "muscle": 1,
         "stress": -4,
         "skill_gain": { "id": "fishing", "amount": 1 }
@@ -271,6 +278,174 @@
         "stress": 4,
         "pain": 2,
         "hunger": 3
+      }
+    },
+    {
+      "id": "sell_halfbeak",
+      "name": "학공치 내다 팔기",
+      "location_id": "auction_house",
+      "description": "위판장 상에 학공치를 올려놓고 값을 받는다.",
+      "outdoor": false,
+      "base_minutes": 10,
+      "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "chance_modifiers": [],
+      "requires_item": { "id": "halfbeak", "count": 1 },
+      "success": {
+        "message": "학공치를 상자에 넣고 값을 세어 받았다.",
+        "money_krw": 1500,
+        "consume_items": [ { "id": "halfbeak", "count": 1 } ]
+      },
+      "failure": {
+        "message": "학공치를 상자에 넣고 값을 세어 받았다."
+      }
+    },
+    {
+      "id": "sell_rockfish",
+      "name": "볼락 내다 팔기",
+      "location_id": "auction_house",
+      "description": "위판장 상에 볼락을 올려놓고 값을 받는다.",
+      "outdoor": false,
+      "base_minutes": 10,
+      "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "chance_modifiers": [],
+      "requires_item": { "id": "rockfish", "count": 1 },
+      "success": {
+        "message": "볼락을 얼음 상자에 넣고 값을 세어 받았다.",
+        "money_krw": 3500,
+        "consume_items": [ { "id": "rockfish", "count": 1 } ]
+      },
+      "failure": {
+        "message": "볼락을 얼음 상자에 넣고 값을 세어 받았다."
+      }
+    },
+    {
+      "id": "sell_black_rockfish",
+      "name": "우럭 내다 팔기",
+      "location_id": "auction_house",
+      "description": "위판장 상에 우럭을 올려놓고 값을 받는다.",
+      "outdoor": false,
+      "base_minutes": 10,
+      "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "chance_modifiers": [],
+      "requires_item": { "id": "black_rockfish", "count": 1 },
+      "success": {
+        "message": "우럭을 얼음 상자에 넣고 값을 세어 받았다.",
+        "money_krw": 8000,
+        "consume_items": [ { "id": "black_rockfish", "count": 1 } ]
+      },
+      "failure": {
+        "message": "우럭을 얼음 상자에 넣고 값을 세어 받았다."
+      }
+    },
+    {
+      "id": "sell_black_sea_bream",
+      "name": "감성돔 내다 팔기",
+      "location_id": "auction_house",
+      "description": "위판장 상에 감성돔을 올려놓고 값을 받는다.",
+      "outdoor": false,
+      "base_minutes": 10,
+      "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "chance_modifiers": [],
+      "requires_item": { "id": "black_sea_bream", "count": 1 },
+      "success": {
+        "message": "감성돔을 조심스럽게 상자에 넣고 값을 세어 받았다.",
+        "money_krw": 20000,
+        "consume_items": [ { "id": "black_sea_bream", "count": 1 } ]
+      },
+      "failure": {
+        "message": "감성돔을 조심스럽게 상자에 넣고 값을 세어 받았다."
+      }
+    },
+    {
+      "id": "cook_halfbeak",
+      "name": "학공치 요리",
+      "location_id": "home",
+      "description": "부엌에서 학공치를 손질해 한 끼를 짓는다.",
+      "outdoor": false,
+      "base_minutes": 30,
+      "base_success_chance": 100,
+      "chance_modifiers": [],
+      "requires_item": { "id": "halfbeak", "count": 1 },
+      "success": {
+        "message": "학공치를 손질해 국을 끓였다. 국물이 뜨끈하다.",
+        "hunger": -12,
+        "stress": -2,
+        "temperature": 1,
+        "consume_items": [ { "id": "halfbeak", "count": 1 } ]
+      },
+      "failure": {
+        "message": "학공치를 손질해 국을 끓였다. 국물이 뜨끈하다."
+      }
+    },
+    {
+      "id": "cook_rockfish",
+      "name": "볼락 요리",
+      "location_id": "home",
+      "description": "부엌에서 볼락을 손질해 한 끼를 짓는다.",
+      "outdoor": false,
+      "base_minutes": 30,
+      "base_success_chance": 100,
+      "chance_modifiers": [],
+      "requires_item": { "id": "rockfish", "count": 1 },
+      "success": {
+        "message": "볼락을 손질해 매운탕을 끓였다. 속이 든든해진다.",
+        "hunger": -18,
+        "stress": -2,
+        "temperature": 1,
+        "consume_items": [ { "id": "rockfish", "count": 1 } ]
+      },
+      "failure": {
+        "message": "볼락을 손질해 매운탕을 끓였다. 속이 든든해진다."
+      }
+    },
+    {
+      "id": "cook_black_rockfish",
+      "name": "우럭 요리",
+      "location_id": "home",
+      "description": "부엌에서 우럭을 손질해 한 끼를 짓는다.",
+      "outdoor": false,
+      "base_minutes": 30,
+      "base_success_chance": 100,
+      "chance_modifiers": [],
+      "requires_item": { "id": "black_rockfish", "count": 1 },
+      "success": {
+        "message": "우럭을 손질해 매운탕을 끓였다. 뼈까지 발라 먹었다.",
+        "hunger": -25,
+        "stress": -2,
+        "temperature": 1,
+        "consume_items": [ { "id": "black_rockfish", "count": 1 } ]
+      },
+      "failure": {
+        "message": "우럭을 손질해 매운탕을 끓였다. 뼈까지 발라 먹었다."
+      }
+    },
+    {
+      "id": "cook_black_sea_bream",
+      "name": "감성돔 요리",
+      "location_id": "home",
+      "description": "부엌에서 감성돔을 손질해 한 끼를 짓는다.",
+      "outdoor": false,
+      "base_minutes": 30,
+      "base_success_chance": 100,
+      "chance_modifiers": [],
+      "requires_item": { "id": "black_sea_bream", "count": 1 },
+      "success": {
+        "message": "감성돔을 손질해 매운탕을 끓였다. 귀한 손님을 대접한 기분이다.",
+        "hunger": -25,
+        "stress": -2,
+        "temperature": 1,
+        "consume_items": [ { "id": "black_sea_bream", "count": 1 } ]
+      },
+      "failure": {
+        "message": "감성돔을 손질해 매운탕을 끓였다. 귀한 손님을 대접한 기분이다."
       }
     }
   ]

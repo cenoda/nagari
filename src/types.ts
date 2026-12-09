@@ -72,6 +72,8 @@ export interface ActionView {
   description: string;
   costKrw: number;
   canAfford: boolean;
+  open: boolean;
+  closedReason: string | null;
   baseMinutes: number;
   estimatedMinutes: number;
   successChance: number;
