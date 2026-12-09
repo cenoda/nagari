@@ -1,0 +1,86 @@
+// `nagari-core`의 GameView DTO와 1:1로 대응하는 타입. UI는 이 값을 표시만 한다.
+
+export type WeatherKind = "clear" | "cloudy" | "rain" | "windy";
+export type LogKind = "system" | "travel" | "action" | "weather" | "danger";
+export type ChangeTone = "positive" | "negative" | "neutral";
+export type GameStatus = "alive" | "hospitalized" | "deceased";
+
+export interface WeatherView {
+  kind: WeatherKind;
+  label: string;
+  temperatureC: number;
+}
+
+export interface ZoneView {
+  id: string;
+  name: string;
+}
+
+export interface LocationView {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface PlayerView {
+  moneyKrw: number;
+  health: number;
+  hunger: number;
+  temperature: number;
+  stress: number;
+  pain: number;
+  muscle: number;
+  skills: Record<string, number>;
+  traits: string[];
+}
+
+export interface ExitView {
+  locationId: string;
+  name: string;
+  zoneName: string;
+  baseMinutes: number;
+  estimatedMinutes: number;
+  outdoor: boolean;
+}
+
+export interface ActionView {
+  id: string;
+  name: string;
+  description: string;
+  costKrw: number;
+  canAfford: boolean;
+  baseMinutes: number;
+  estimatedMinutes: number;
+  successChance: number;
+}
+
+export interface ChangeView {
+  label: string;
+  value: string;
+  tone: ChangeTone;
+}
+
+export interface LogView {
+  turn: number;
+  timeText: string;
+  text: string;
+  kind: LogKind;
+}
+
+export interface GameView {
+  dateText: string;
+  timeText: string;
+  seasonLabel: string;
+  turn: number;
+  status: GameStatus;
+  statusLabel: string;
+  weather: WeatherView;
+  zone: ZoneView;
+  location: LocationView;
+  player: PlayerView;
+  exits: ExitView[];
+  actions: ActionView[];
+  latestEvents: LogView[];
+  latestChanges: ChangeView[];
+  log: LogView[];
+}

@@ -7,3 +7,12 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
+
+# Tauri 배포 빌드 크기 최적화 (워크스페이스 루트에서만 적용된다).
+# https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

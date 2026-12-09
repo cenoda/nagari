@@ -1,0 +1,168 @@
+//! 플레이어 상태: 소지금, 주요 스탯, 부가 스탯, 특성.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// 스탯 하한.
+pub const VITAL_MIN: i32 = 0;
+/// 스탯 상한.
+pub const VITAL_MAX: i32 = 100;
+
+/// 주요 스탯.
+///
+/// `temperature`는 체온·의복 적절성을 함께 반영한 쾌적도 지수다.
+/// 0에 가까울수록 춥고, 50이 쾌적, 100에 가까울수록 덥다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vitals {
+    pub health: i32,
+    pub hunger: i32,
+    pub temperature: i32,
+    pub stress: i32,
+    pub pain: i32,
+}
+
+/// 주요 스탯 종류.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VitalKind {
+    Health,
+    Hunger,
+    Temperature,
+    Stress,
+    Pain,
+}
+
+impl VitalKind {
+    /// 데이터의 스탯 키를 해석한다. 예: `health`
+    pub fn parse(key: &str) -> Option<Self> {
+        match key {
+            "health" => Some(VitalKind::Health),
+            "hunger" => Some(VitalKind::Hunger),
+            "temperature" => Some(VitalKind::Temperature),
+            "stress" => Some(VitalKind::Stress),
+            "pain" => Some(VitalKind::Pain),
+            _ => None,
+        }
+    }
+}
+
+impl Vitals {
+    /// 2007년 3월 1일 아침의 시작 상태.
+    pub const fn starter() -> Self {
+        Self {
+            health: 100,
+            hunger: 20,
+            temperature: 50,
+            stress: 15,
+            pain: 0,
+        }
+    }
+
+    /// 값 하나를 읽는다.
+    pub const fn get(&self, kind: VitalKind) -> i32 {
+        match kind {
+            VitalKind::Health => self.health,
+            VitalKind::Hunger => self.hunger,
+            VitalKind::Temperature => self.temperature,
+            VitalKind::Stress => self.stress,
+            VitalKind::Pain => self.pain,
+        }
+    }
+
+    /// 모든 값을 0~100 범위로 자른다.
+    pub fn clamp(&mut self) {
+        self.health = self.health.clamp(VITAL_MIN, VITAL_MAX);
+        self.hunger = self.hunger.clamp(VITAL_MIN, VITAL_MAX);
+        self.temperature = self.temperature.clamp(VITAL_MIN, VITAL_MAX);
+        self.stress = self.stress.clamp(VITAL_MIN, VITAL_MAX);
+        self.pain = self.pain.clamp(VITAL_MIN, VITAL_MAX);
+    }
+}
+
+/// 플레이어 전체 상태.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Player {
+    /// 소지금(원). 스탯이 아니며 0원이 되어도 죽지 않는다.
+    pub money_krw: i64,
+    pub vitals: Vitals,
+    /// 근육량.
+    pub muscle: i32,
+    /// 기술 수치. 예: `fishing`, `farming`, `repair`, `nursing`
+    pub skills: BTreeMap<String, i32>,
+    /// 특성 목록.
+    pub traits: Vec<String>,
+}
+
+impl Player {
+    /// 시작 플레이어. 울릉도 섬마을에서 나고 자란 주인공.
+    pub fn starter() -> Self {
+        let mut skills = BTreeMap::new();
+        skills.insert("fishing".to_string(), 2);
+        skills.insert("farming".to_string(), 1);
+        skills.insert("repair".to_string(), 1);
+        skills.insert("nursing".to_string(), 0);
+        Self {
+            money_krw: 30_000,
+            vitals: Vitals::starter(),
+            muscle: 30,
+            skills,
+            traits: vec!["islander".to_string(), "sea_legs".to_string()],
+        }
+    }
+
+    /// 기술 수치. 없는 기술은 0.
+    pub fn skill(&self, id: &str) -> i32 {
+        self.skills.get(id).copied().unwrap_or(0)
+    }
+
+    /// 특성 보유 여부.
+    pub fn has_trait(&self, id: &str) -> bool {
+        self.traits.iter().any(|trait_id| trait_id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starter_has_full_health_and_some_money() {
+        let player = Player::starter();
+        assert_eq!(player.vitals.health, 100);
+        assert_eq!(player.money_krw, 30_000);
+        assert_eq!(player.skill("fishing"), 2);
+        assert_eq!(player.skill("unknown"), 0);
+        assert!(player.has_trait("islander"));
+        assert!(!player.has_trait("night_owl"));
+    }
+
+    #[test]
+    fn vitals_clamp_to_valid_range() {
+        let mut vitals = Vitals {
+            health: -20,
+            hunger: 140,
+            temperature: 50,
+            stress: -1,
+            pain: 250,
+        };
+        vitals.clamp();
+        assert_eq!(
+            vitals,
+            Vitals {
+                health: 0,
+                hunger: 100,
+                temperature: 50,
+                stress: 0,
+                pain: 100,
+            }
+        );
+    }
+
+    #[test]
+    fn vital_kind_parses_known_keys_only() {
+        assert_eq!(VitalKind::parse("health"), Some(VitalKind::Health));
+        assert_eq!(VitalKind::parse("pain"), Some(VitalKind::Pain));
+        assert_eq!(VitalKind::parse("money"), None);
+        assert_eq!(Vitals::starter().get(VitalKind::Hunger), 20);
+    }
+}

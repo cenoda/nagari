@@ -1,0 +1,339 @@
+//! 2계층 공간 모델: 구역(Zone) > 장소(Location)와 이동 연결.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+
+/// 구역. 섬의 행정·지리 단위다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ZoneDef {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+/// 장소. 하나의 구역에 속한다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LocationDef {
+    pub id: String,
+    pub zone_id: String,
+    pub name: String,
+    pub description: String,
+    #[serde(default)]
+    pub connections: Vec<ConnectionDef>,
+}
+
+/// 장소 간 이동 연결. 양방향으로 정의되어야 한다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ConnectionDef {
+    pub to: String,
+    /// 기본 소요 시간(분).
+    pub base_minutes: u32,
+    /// 야외 이동 여부. 날씨 보정이 적용되는 기준이다.
+    pub outdoor: bool,
+}
+
+/// 검증된 세계 지도.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct World {
+    zones: BTreeMap<String, ZoneDef>,
+    locations: BTreeMap<String, LocationDef>,
+    start_location: String,
+    emergency_destination: String,
+}
+
+impl World {
+    /// 콘텐츠 데이터로 세계를 만든다. 참조 무결성을 검사한다.
+    pub fn new(
+        zones: Vec<ZoneDef>,
+        locations: Vec<LocationDef>,
+        start_location: &str,
+        emergency_destination: &str,
+    ) -> Result<Self, String> {
+        if zones.is_empty() {
+            return Err("구역 데이터가 비어 있다".to_string());
+        }
+        if locations.is_empty() {
+            return Err("장소 데이터가 비어 있다".to_string());
+        }
+
+        let mut zone_map = BTreeMap::new();
+        for zone in zones {
+            if zone.id.trim().is_empty() {
+                return Err("구역 id가 비어 있다".to_string());
+            }
+            let id = zone.id.clone();
+            if zone_map.insert(id.clone(), zone).is_some() {
+                return Err(format!("중복된 구역 id: {id}"));
+            }
+        }
+
+        let mut location_map = BTreeMap::new();
+        for location in locations {
+            if location.id.trim().is_empty() {
+                return Err("장소 id가 비어 있다".to_string());
+            }
+            if !zone_map.contains_key(&location.zone_id) {
+                return Err(format!(
+                    "장소 '{}'가 존재하지 않는 구역 '{}'을(를) 가리킨다",
+                    location.id, location.zone_id
+                ));
+            }
+            let id = location.id.clone();
+            if location_map.insert(id.clone(), location).is_some() {
+                return Err(format!("중복된 장소 id: {id}"));
+            }
+        }
+
+        if !location_map.contains_key(start_location) {
+            return Err(format!("시작 장소가 존재하지 않는다: {start_location}"));
+        }
+        if !location_map.contains_key(emergency_destination) {
+            return Err(format!(
+                "이송 장소가 존재하지 않는다: {emergency_destination}"
+            ));
+        }
+
+        for (location_id, location) in &location_map {
+            let mut targets = BTreeSet::new();
+            for connection in &location.connections {
+                if connection.to == *location_id {
+                    return Err(format!("장소 '{location_id}'가 자기 자신과 연결되어 있다"));
+                }
+                if connection.base_minutes == 0 {
+                    return Err(format!(
+                        "장소 '{location_id}'에서 '{}'로 가는 이동 시간이 0분이다",
+                        connection.to
+                    ));
+                }
+                if !targets.insert(connection.to.clone()) {
+                    return Err(format!(
+                        "장소 '{location_id}'의 연결 대상 '{}'이(가) 중복되었다",
+                        connection.to
+                    ));
+                }
+                let target = location_map.get(&connection.to).ok_or_else(|| {
+                    format!(
+                        "장소 '{location_id}'가 존재하지 않는 장소 '{}'와(과) 연결되어 있다",
+                        connection.to
+                    )
+                })?;
+                let reverse = target
+                    .connections
+                    .iter()
+                    .find(|candidate| candidate.to == *location_id)
+                    .ok_or_else(|| {
+                        format!(
+                            "장소 '{location_id}'와 '{}'의 연결이 양방향이 아니다",
+                            connection.to
+                        )
+                    })?;
+                if reverse.base_minutes != connection.base_minutes
+                    || reverse.outdoor != connection.outdoor
+                {
+                    return Err(format!(
+                        "장소 '{location_id}'와 '{}'의 왕복 연결 정보가 서로 다르다",
+                        connection.to
+                    ));
+                }
+            }
+        }
+
+        Ok(Self {
+            zones: zone_map,
+            locations: location_map,
+            start_location: start_location.to_string(),
+            emergency_destination: emergency_destination.to_string(),
+        })
+    }
+
+    /// 구역 조회.
+    pub fn zone(&self, id: &str) -> Option<&ZoneDef> {
+        self.zones.get(id)
+    }
+
+    /// 장소 조회.
+    pub fn location(&self, id: &str) -> Option<&LocationDef> {
+        self.locations.get(id)
+    }
+
+    /// 장소가 속한 구역.
+    pub fn zone_of(&self, location_id: &str) -> Option<&ZoneDef> {
+        let location = self.location(location_id)?;
+        self.zone(&location.zone_id)
+    }
+
+    /// 두 장소 사이의 직접 연결.
+    pub fn connection(&self, from: &str, to: &str) -> Option<&ConnectionDef> {
+        self.location(from)?
+            .connections
+            .iter()
+            .find(|connection| connection.to == to)
+    }
+
+    /// 한 장소에서 바로 갈 수 있는 곳들.
+    pub fn exits(&self, from: &str) -> Vec<(&LocationDef, &ConnectionDef)> {
+        let Some(location) = self.location(from) else {
+            return Vec::new();
+        };
+        location
+            .connections
+            .iter()
+            .filter_map(|connection| {
+                self.location(&connection.to)
+                    .map(|target| (target, connection))
+            })
+            .collect()
+    }
+
+    /// 시작 장소 id.
+    pub fn start_location(&self) -> &str {
+        &self.start_location
+    }
+
+    /// 체력 0 상태에서 이송되는 장소 id.
+    pub fn emergency_destination(&self) -> &str {
+        &self.emergency_destination
+    }
+
+    /// 전체 구역 목록.
+    pub fn zones(&self) -> impl Iterator<Item = &ZoneDef> {
+        self.zones.values()
+    }
+
+    /// 전체 장소 목록.
+    pub fn locations(&self) -> impl Iterator<Item = &LocationDef> {
+        self.locations.values()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn zone(id: &str) -> ZoneDef {
+        ZoneDef {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+        }
+    }
+
+    fn location(id: &str, zone_id: &str, connections: Vec<ConnectionDef>) -> LocationDef {
+        LocationDef {
+            id: id.to_string(),
+            zone_id: zone_id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            connections,
+        }
+    }
+
+    fn edge(to: &str) -> ConnectionDef {
+        ConnectionDef {
+            to: to.to_string(),
+            base_minutes: 5,
+            outdoor: true,
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_zone_reference() {
+        let error = World::new(
+            vec![zone("village")],
+            vec![
+                location("home", "village", vec![edge("hall")]),
+                location("hall", "missing", vec![edge("home")]),
+            ],
+            "home",
+            "home",
+        );
+        assert!(error.is_err());
+        assert!(error.unwrap_err().contains("존재하지 않는 구역"));
+    }
+
+    #[test]
+    fn rejects_missing_start_and_emergency_locations() {
+        let zones = vec![zone("village")];
+        assert!(
+            World::new(
+                zones.clone(),
+                vec![location("home", "village", vec![])],
+                "home",
+                "home"
+            )
+            .is_ok()
+        );
+        assert!(
+            World::new(
+                zones.clone(),
+                vec![location("home", "village", vec![])],
+                "missing",
+                "home"
+            )
+            .is_err()
+        );
+        assert!(
+            World::new(
+                zones,
+                vec![location("home", "village", vec![])],
+                "home",
+                "missing"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn rejects_asymmetric_connections() {
+        let result = World::new(
+            vec![zone("village")],
+            vec![
+                location("home", "village", vec![edge("hall")]),
+                location("hall", "village", vec![]),
+            ],
+            "home",
+            "home",
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn rejects_self_connection() {
+        let result = World::new(
+            vec![zone("village")],
+            vec![location("home", "village", vec![edge("home")])],
+            "home",
+            "home",
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_ids() {
+        let result = World::new(
+            vec![zone("village"), zone("village")],
+            vec![location("home", "village", vec![])],
+            "home",
+            "home",
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn resolves_zone_and_exits() {
+        let world = World::new(
+            vec![zone("village")],
+            vec![
+                location("home", "village", vec![edge("hall")]),
+                location("hall", "village", vec![edge("home")]),
+            ],
+            "home",
+            "home",
+        )
+        .unwrap();
+        assert_eq!(world.zone_of("home").unwrap().id, "village");
+        assert_eq!(world.exits("home").len(), 1);
+        assert!(world.connection("home", "hall").is_some());
+        assert!(world.connection("hall", "home").is_some());
+    }
+}

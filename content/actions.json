@@ -1,0 +1,276 @@
+{
+  "actions": [
+    {
+      "id": "rest_at_home",
+      "name": "집에서 쉬기",
+      "location_id": "home",
+      "description": "낡은 이불을 펴고 잠깐 몸을 눕힌다.",
+      "outdoor": false,
+      "base_minutes": 60,
+      "base_success_chance": 100,
+      "chance_modifiers": [],
+      "success": {
+        "message": "이불 속에서 몸을 늘어뜨렸다. 숨이 조금 가벼워진다.",
+        "health": 2,
+        "stress": -8,
+        "pain": -4
+      },
+      "failure": {
+        "message": "뒤척이다가 결국 일어나 버렸다. 쉰 것 같지가 않다.",
+        "stress": 2
+      }
+    },
+    {
+      "id": "tidy_home",
+      "name": "집안 정리",
+      "location_id": "home",
+      "description": "밀린 설거지와 마루를 정리한다.",
+      "outdoor": false,
+      "base_minutes": 45,
+      "base_success_chance": 85,
+      "chance_modifiers": [
+        { "source": "trait:islander", "per_point": 5 }
+      ],
+      "success": {
+        "message": "마루가 반짝인다. 방 안의 공기가 한결 가벼워졌다.",
+        "stress": -6,
+        "muscle": 1
+      },
+      "failure": {
+        "message": "물을 쏟고 걸레를 두 번이나 빠뜨렸다. 일이 손에 잡히지 않는다.",
+        "stress": 3,
+        "pain": 2
+      }
+    },
+    {
+      "id": "help_neighbor_chores",
+      "name": "이웃집 일 돕기",
+      "location_id": "neighbor_house",
+      "description": "이웃집 마당의 멸치 그물을 함께 걷어 준다.",
+      "outdoor": true,
+      "base_minutes": 50,
+      "base_success_chance": 70,
+      "chance_modifiers": [
+        { "source": "skill:farming", "per_point": 3 },
+        { "source": "trait:islander", "per_point": 5 }
+      ],
+      "success": {
+        "message": "그물을 가지런히 걷었다. 이웃이 고맙다며 수고비를 쥐여 준다.",
+        "money_krw": 8000,
+        "muscle": 1,
+        "stress": 2
+      },
+      "failure": {
+        "message": "엉킨 그물을 풀다가 손바닥이 화끈거린다. 일을 마저 하지 못했다.",
+        "pain": 3,
+        "stress": 2
+      }
+    },
+    {
+      "id": "do_laundry",
+      "name": "빨래하기",
+      "location_id": "alley_laundry",
+      "description": "밀린 옷가지를 빨래터에 풀어 놓는다.",
+      "outdoor": true,
+      "base_minutes": 40,
+      "base_success_chance": 90,
+      "chance_modifiers": [
+        { "source": "stat:temperature", "per_point": 1 }
+      ],
+      "success": {
+        "message": "찬물에 손을 담갔다 빼며 빨래를 끝냈다. 빨랫줄이 옷가지로 가득하다.",
+        "stress": -4,
+        "temperature": -3
+      },
+      "failure": {
+        "message": "헹구다 만 옷에서 비누 거품이 계속 올라온다. 손끝이 시리다.",
+        "pain": 3,
+        "stress": 2
+      }
+    },
+    {
+      "id": "haul_warehouse_supplies",
+      "name": "보급품 나르기",
+      "location_id": "shared_warehouse",
+      "description": "창고 앞에 내려놓은 쌀가마니를 안쪽으로 옮긴다.",
+      "outdoor": false,
+      "base_minutes": 55,
+      "base_success_chance": 30,
+      "chance_modifiers": [
+        { "source": "muscle", "per_point": 1 }
+      ],
+      "success": {
+        "message": "가마니를 다 옮겼다. 창고 주인이 품삯을 건넨다.",
+        "money_krw": 7000,
+        "muscle": 2,
+        "pain": 2
+      },
+      "failure": {
+        "message": "허리를 삐끗했다. 가마니는 절반도 옮기지 못했다.",
+        "pain": 5,
+        "stress": 3
+      }
+    },
+    {
+      "id": "check_notice_board",
+      "name": "게시판 살펴보기",
+      "location_id": "village_hall",
+      "description": "마을회관 게시판의 공지를 훑어본다.",
+      "outdoor": false,
+      "base_minutes": 10,
+      "base_success_chance": 95,
+      "chance_modifiers": [
+        { "source": "trait:islander", "per_point": 5 }
+      ],
+      "success": {
+        "message": "방파제 보수 공사와 멸치 작업 공고가 새로 붙어 있다. 쓸 만한 소식이다.",
+        "stress": -2
+      },
+      "failure": {
+        "message": "눈에 들어오는 것은 눅눅해진 옛 공지뿐이다. 별다른 소식이 없다.",
+        "stress": 1
+      }
+    },
+    {
+      "id": "get_treatment",
+      "name": "상처 치료받기",
+      "location_id": "health_center",
+      "description": "보건소에서 상처를 소독하고 약을 받는다.",
+      "outdoor": false,
+      "cost_krw": 3000,
+      "base_minutes": 30,
+      "base_success_chance": 85,
+      "chance_modifiers": [
+        { "source": "skill:nursing", "per_point": 2 }
+      ],
+      "success": {
+        "message": "소독약이 찌르듯 아프지만 상처가 깔끔하게 덮였다.",
+        "health": 8,
+        "pain": -12
+      },
+      "failure": {
+        "message": "진료를 기다리다 시간만 보냈다. 치료비는 나갔는데 몸은 그대로다.",
+        "stress": 2
+      }
+    },
+    {
+      "id": "mart_noodles",
+      "name": "국수 한 사발",
+      "location_id": "nonghyup_mart",
+      "description": "마트 매점에서 따뜻한 국수를 사 먹는다.",
+      "outdoor": false,
+      "cost_krw": 6000,
+      "base_minutes": 20,
+      "base_success_chance": 100,
+      "chance_modifiers": [],
+      "success": {
+        "message": "국물까지 비웠다. 속이 든든해지고 손끝이 따뜻해진다.",
+        "hunger": -25,
+        "temperature": 2,
+        "stress": -3
+      },
+      "failure": {
+        "message": "국수가 불어 있었다. 그래도 배는 속이지 않는다.",
+        "hunger": -10
+      }
+    },
+    {
+      "id": "sort_nets",
+      "name": "그물 손질",
+      "location_id": "fishing_dock",
+      "description": "선착장에 널린 그물을 걷어 찢어진 코를 잇는다.",
+      "outdoor": true,
+      "base_minutes": 90,
+      "base_success_chance": 55,
+      "chance_modifiers": [
+        { "source": "skill:fishing", "per_point": 3 },
+        { "source": "trait:sea_legs", "per_point": 5 }
+      ],
+      "success": {
+        "message": "그물을 가지런히 접었다. 선주가 품삯을 세어 준다.",
+        "money_krw": 12000,
+        "muscle": 1,
+        "stress": 2
+      },
+      "failure": {
+        "message": "그물코를 잘못 꿰어 처음부터 다시 풀어야 한다. 손등이 얼얼하다.",
+        "pain": 4,
+        "stress": 3
+      }
+    },
+    {
+      "id": "unload_catch",
+      "name": "어획물 하역 돕기",
+      "location_id": "auction_house",
+      "description": "위판장으로 올라온 상자를 나르고 얼음을 채운다.",
+      "outdoor": true,
+      "base_minutes": 120,
+      "base_success_chance": 20,
+      "chance_modifiers": [
+        { "source": "muscle", "per_point": 1 }
+      ],
+      "success": {
+        "message": "상자를 다 옮기고 얼음을 채웠다. 어깨가 뻐근하지만 품삯은 두둑하다.",
+        "money_krw": 15000,
+        "muscle": 2,
+        "pain": 3,
+        "hunger": 5
+      },
+      "failure": {
+        "message": "무거운 상자를 놓쳐 위판장 바닥이 물바다가 되었다. 혼이 났다.",
+        "pain": 6,
+        "stress": 4
+      }
+    },
+    {
+      "id": "assist_repairs",
+      "name": "배 수리 돕기",
+      "location_id": "shipyard",
+      "description": "받침대 위 배의 선체를 함께 손본다.",
+      "outdoor": false,
+      "base_minutes": 100,
+      "base_success_chance": 50,
+      "chance_modifiers": [
+        { "source": "skill:repair", "per_point": 4 },
+        { "source": "trait:islander", "per_point": 5 }
+      ],
+      "success": {
+        "message": "판재를 맞춰 붙였다. 수리소 주인이 다음 일감도 맡긴다.",
+        "money_krw": 13000,
+        "muscle": 1,
+        "stress": 2
+      },
+      "failure": {
+        "message": "판재 치수가 맞지 않아 다시 잘라야 한다. 손목이 저릿하다.",
+        "pain": 5,
+        "stress": 3
+      }
+    },
+    {
+      "id": "shore_fishing",
+      "name": "방파제 낚시",
+      "location_id": "breakwater",
+      "description": "테트라포드 끝에 자리를 잡고 낚싯대를 드리운다.",
+      "outdoor": true,
+      "base_minutes": 150,
+      "base_success_chance": 40,
+      "chance_modifiers": [
+        { "source": "skill:fishing", "per_point": 5 },
+        { "source": "trait:sea_legs", "per_point": 5 }
+      ],
+      "success": {
+        "message": "입질이 왔다. 손바닥만 한 고기를 두 마리 올렸다.",
+        "money_krw": 9000,
+        "muscle": 1,
+        "stress": -4,
+        "skill_gain": { "id": "fishing", "amount": 1 }
+      },
+      "failure": {
+        "message": "찌만 바람에 흔들렸다. 낚싯줄이 엉켜 버렸다.",
+        "stress": 4,
+        "pain": 2,
+        "hunger": 3
+      }
+    }
+  ]
+}

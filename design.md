@@ -4,11 +4,11 @@
 
 ## Phase 현황
 
-- 현재 단계: `phase-1` 설계·작업 명세 확정 (구현 대기)
+- 현재 단계: `phase-1` 구현·검수 완료 (새 게임 시드 정책만 사람 확인 대기)
 
 | Phase | 경로 | 상태 | 요약 |
 |---|---|---|---|
-| Phase 1 | `phase/phase-1/` | 계획 완료 | 수직 슬라이스 — 분 단위 달력·시간, 날씨, 2계층 장소 이동, 주요 스탯·소지금, 확률 판정, JSON 로더, IPC, 최소 UI 연결 |
+| Phase 1 | `phase/phase-1/` | 검수 완료 | 수직 슬라이스 — 분 단위 달력·시간, 날씨, 2계층 장소 이동, 주요 스탯·소지금, 확률 판정, JSON 로더, IPC, 최소 UI 연결 |
 
 ## 확정된 설계
 
@@ -83,3 +83,22 @@
 - `src-tauri/`: 코어 호출 및 IPC 전달만 담당하는 얇은 셸.
 - `src/`: UI 렌더링, 사용자 입력, Tauri IPC 통신만 담당.
 - `content/`: 장소, 아이템, NPC, 이벤트 등 게임 콘텐츠 데이터(JSON).
+
+### Phase 1 구현 상세
+
+수치는 Phase 1 기준의 잠정값이며, 밸런싱 단계에서 조정한다.
+
+- 모듈: `time`(달력·시계), `weather`, `rng`, `player`, `world`, `action`, `content`, `session`.
+- 콘텐츠 스키마:
+  - `zones.json`: `zones[]`(id, name, description).
+  - `locations.json`: `start_location`, `emergency_destination`, `locations[]`(id, zone_id, name, description, `connections[]`). 모든 연결은 양방향·동일 소요 시간·동일 `outdoor` 값이어야 하며 로더가 검사한다.
+  - `actions.json`: `actions[]`(id, name, location_id, description, outdoor, `cost_krw`, base_minutes, base_success_chance, `chance_modifiers[]`, `success`/`failure` 결과 델타). 유료 행동(`cost_krw > 0`)은 소지금이 부족하면 실행할 수 없다.
+- 성공 확률 보정 출처: `skill:<id>`, `muscle`, `trait:<id>`, `stat:<주요 스탯>`(스탯−50 기준). 로더는 형식만 검사한다.
+- 판정: 기본 확률 + 보정치를 0~100으로 자른 뒤 코어 `StdRng`의 1~100 주사위와 비교한다. 같은 시드·같은 명령 순서면 결과가 완전히 같다.
+- 소요 시간: 기본 분 × (100 + 보정) / 100, 최소 1분. 야외 비 +50%, 야외 바람 +20%, 고통 60 이상 +20%, 허기 80 이상 +20%, 체력 30 이하 +25%.
+- 수동 변화(경과 분 기준): 허기 +1/30분, 스트레스 +1/120분, 고통 −1/180분, 체온 쾌적도는 50으로 1/60분 수렴, 허기 80 이상이면 체력 −1/60분.
+- 날씨: 240분마다 코어 난수로 재판정(계절별 가중치). 표시 기온은 날씨별 기준 기온에 시각별 일교차를 더해 계산한다.
+- 체력 0: 생존 판정 60%. 생존 시 보건소 이송(체력 20) 후 `퇴원하기`(`leave_hospital`, 턴 미소모)로 퇴원해야 이동·행동을 재개할 수 있으며, 실패 시 사망한다. 사망 상태에서는 `new_game` 외의 명령이 거부된다.
+- 시작 상태: 2007-03-01 07:00, 소지금 30,000원, 기술(어업 2·농업 1·수리 1·간호 0), 특성(`islander`, `sea_legs`).
+- IPC 커맨드: `get_state`, `new_game(seed?)`, `perform_travel(target_location_id)`, `perform_action(action_id)`, `leave_hospital`. 셸은 `Mutex<GameSession>`만 보관한다.
+- 시작 콘텐츠: `마을`, `마을 중앙`, `항구` 3개 구역과 14개 장소, 12개 행동. 나머지 8개 구역은 스키마 변경 없이 추가한다.
