@@ -268,7 +268,7 @@
         { "id": "black_sea_bream", "weight": 4, "skill_bonus": 1 }
       ],
       "success": {
-        "message": "입질이 왔다. 손바닥만 한 고기를 한 마리 올렸다.",
+        "message": "입질이 왔다. 낚싯대가 휘청하더니 고기가 올라왔다.",
         "muscle": 1,
         "stress": -4,
         "skill_gain": { "id": "fishing", "amount": 1 }
