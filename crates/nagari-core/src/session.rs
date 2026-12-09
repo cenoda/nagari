@@ -33,7 +33,7 @@ pub const EQUIP_MINUTES: u32 = 1;
 /// 체온 쾌적도가 쾌적 목표로 돌아오는 주기(분).
 pub const TEMPERATURE_TICK_MINUTES: u32 = 60;
 /// 야외에서 쾌적하다고 느끼는 기준 기온(°C).
-pub const EXPOSED_COMFORT_AMBIENT_C: i32 = 16;
+pub const EXPOSED_COMFORT_AMBIENT_C: i32 = 24;
 /// 야외 기준 기온 1도당 쾌적 목표가 움직이는 양.
 pub const EXPOSED_COMFORT_PER_DEGREE: i32 = 2;
 /// 비가 오는데 외투가 없을 때의 쾌적 목표 보정.
@@ -2112,9 +2112,10 @@ mod tests {
         let ambient = i32::from(session.weather.ambient_temperature_c(session.clock.hour));
         assert_eq!(
             session.comfort_target(),
-            (50 + (ambient - 16) * 2 + warmth).clamp(0, 100)
+            (50 + (ambient - EXPOSED_COMFORT_AMBIENT_C) * EXPOSED_COMFORT_PER_DEGREE + warmth)
+                .clamp(0, 100)
         );
-        assert_eq!(session.comfort_target(), 50);
+        assert!(session.comfort_target() < 50);
 
         // 0도에서도 목표치는 0..=100 안에 머문다.
         session.weather.base_temperature_c = -20;
@@ -2137,6 +2138,29 @@ mod tests {
         );
 
         // 처마 밑에서는 날씨와 상관없이 50이다.
+        session.location = "home".to_string();
+        assert_eq!(session.comfort_target(), 50);
+    }
+
+    #[test]
+    fn march_daytime_breakwater_is_colder_than_home_even_with_the_cap() {
+        let mut session = session(21);
+        session.weather = Weather {
+            kind: WeatherKind::Clear,
+            base_temperature_c: 13,
+        };
+        session.clock.hour = 12;
+        let cap = session
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .find(|instance| instance.item_id == "wool_cap")
+            .map(|instance| instance.uid)
+            .expect("털모자를 들고 시작한다");
+        session.equip(cap).unwrap();
+        session.location = "breakwater".to_string();
+        assert!(session.comfort_target() < 50);
         session.location = "home".to_string();
         assert_eq!(session.comfort_target(), 50);
     }

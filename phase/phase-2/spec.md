@@ -45,7 +45,7 @@ Three decisions in this spec were confirmed by the decision-maker (2026-12-09):
    - Phase 1 drifts `vitals.temperature` toward 50. Phase 2 drifts it toward a comfort target, still 1 point per 60 minutes, still clamped to 0..=100. 50 stays "comfortable".
    - Provisional formula (tune later, do not invent a second system):
      - Sheltered location: `target = 50`.
-     - Exposed location: `target = clamp(50 + (ambient_c - 16) * 2 + warmth_sum, 0, 100)`.
+     - Exposed location: `target = clamp(50 + (ambient_c - 24) * 2 + warmth_sum, 0, 100)`. (Neutral was 16 in the first draft; changed to 24 after the manual check because March daytime ambient is ~13–15°C and 16 made the breakwater warmer than home.)
      - `warmth_sum` is the sum of `warmth` on equipped clothing. Bag and tool add 0.
      - Exposed and raining, with no coat equipped: subtract 8 before the clamp.
    - Locations gain required `sheltered: bool`. Shelter is the place itself, not the action's `outdoor` flag. Set `sheltered: true` on `home`, `neighbor_house`, `shared_warehouse`, `village_hall`, `health_center`, `nonghyup_mart`, `post_office`, `police_box`, `auction_house`, `shipyard`. Set `false` on `alley_laundry`, `passenger_pier`, `fishing_dock`, `breakwater`.
@@ -57,7 +57,7 @@ Three decisions in this spec were confirmed by the decision-maker (2026-12-09):
    - No new shop action. Do not convert `mart_noodles` into an item.
 
 6. **Starter clothes**
-   - Real clothes for a March morning, not placeholders. Provisional warmth, summing to 14 so a 10°C exposed place with the coat on sits near comfort (`50 + (10 - 16) * 2 + 14 = 52`):
+   - Real clothes for a March morning, not placeholders. Provisional warmth, summing to 14. A clear March noon (~15°C) on the breakwater with the coat on sits a little cold (`50 + (15 - 24) * 2 + 14 = 46`):
 
      | id | slot | name | warmth | notes |
      |---|---|---|---|---|
