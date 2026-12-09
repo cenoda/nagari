@@ -8,7 +8,9 @@ import type {
   ExitView,
   GameStatus,
   GameView,
+  ItemView,
   LogView,
+  SlotView,
   VitalView,
 } from "./types.ts";
 
@@ -28,6 +30,7 @@ const ui = {
   money: requireElement<HTMLSpanElement>("status-money"),
   restart: requireElement<HTMLButtonElement>("restart-button"),
   vitals: requireElement<HTMLUListElement>("vitals"),
+  equipment: requireElement<HTMLUListElement>("equipment"),
   minimap: requireElement<SVGSVGElement>("minimap"),
   banner: requireElement<HTMLParagraphElement>("status-banner"),
   sceneTitle: requireElement<HTMLHeadingElement>("scene-title"),
@@ -40,6 +43,10 @@ const ui = {
   exitsHeading: requireElement<HTMLHeadingElement>("exits-heading"),
   exits: requireElement<HTMLOListElement>("exits"),
   choicesEmpty: requireElement<HTMLParagraphElement>("choices-empty"),
+  carryCount: requireElement<HTMLSpanElement>("carry-count"),
+  carried: requireElement<HTMLUListElement>("carried"),
+  unequipHeading: requireElement<HTMLHeadingElement>("unequip-heading"),
+  unequip: requireElement<HTMLUListElement>("unequip"),
   historySummary: requireElement<HTMLElement>("history-summary"),
   historyDetails: requireElement<HTMLDetailsElement>("history-details"),
   log: requireElement<HTMLOListElement>("log"),
@@ -51,6 +58,8 @@ const moneyFormatter = new Intl.NumberFormat("ko-KR");
 let busy = false;
 /** 숫자 키 단축키 순서대로 놓인 선택지 버튼. */
 let choiceButtons: HTMLButtonElement[] = [];
+/** 착용·해제 버튼. 숫자 키를 쓰지 않는다. */
+let inventoryButtons: HTMLButtonElement[] = [];
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -159,6 +168,98 @@ function renderMinimap(view: GameView): void {
   current.append(hereLabel);
 
   map.replaceChildren(...lines, ...nodes, current);
+}
+
+// 착용 슬롯과 소지품
+
+function itemNotes(warmth: number, durability: number | null, maxDurability: number | null): string {
+  const notes: string[] = [];
+  if (warmth !== 0) {
+    notes.push(`보온 ${warmth}`);
+  }
+  if (durability !== null && maxDurability !== null) {
+    notes.push(`내구도 ${durability}/${maxDurability}`);
+  }
+  return notes.join(" · ");
+}
+
+function renderEquipment(slots: SlotView[]): void {
+  ui.equipment.replaceChildren(
+    ...slots.map((slot) => {
+      const empty = slot.uid === null;
+      const row = element("li", empty ? "equipment-line is-empty" : "equipment-line");
+      row.dataset["slot"] = slot.slot;
+      row.append(
+        element("span", "equipment-slot", slot.slotLabel),
+        element("span", "equipment-name", slot.name),
+      );
+      const notes = itemNotes(slot.warmth, slot.durability, slot.maxDurability);
+      if (!empty && notes.length > 0) {
+        row.title = notes;
+      }
+      return row;
+    }),
+  );
+}
+
+function inventoryButton(
+  label: string,
+  hint: string,
+  run: () => Promise<GameView>,
+): HTMLButtonElement {
+  const button = element("button", "item-button", label);
+  button.type = "button";
+  button.title = hint;
+  button.addEventListener("click", () => {
+    void runCommand(run);
+  });
+  inventoryButtons.push(button);
+  return button;
+}
+
+function carriedRow(item: ItemView): HTMLLIElement {
+  const row = element("li", "carried-line");
+  const text = element("span", "carried-text");
+  text.append(element("span", "carried-name", item.name));
+  const notes = itemNotes(item.warmth, item.durability, item.maxDurability);
+  if (notes.length > 0) {
+    text.append(element("span", "carried-meta", notes));
+  }
+  row.append(text);
+  if (item.canEquip) {
+    row.append(
+      inventoryButton("착용", `${item.name}을(를) 입는다. 1분이 걸린다.`, () =>
+        invoke<GameView>("equip_item", { uid: item.uid }),
+      ),
+    );
+  }
+  return row;
+}
+
+function renderInventory(view: GameView): void {
+  inventoryButtons = [];
+  ui.carryCount.textContent = `${view.carryCount}/${view.carryLimit}개`;
+
+  if (view.carried.length === 0) {
+    ui.carried.replaceChildren(element("li", "carried-line is-empty", "아무것도 들고 있지 않다."));
+  } else {
+    ui.carried.replaceChildren(...view.carried.map(carriedRow));
+  }
+
+  const removable = view.equipped.filter((slot) => slot.canUnequip);
+  ui.unequip.replaceChildren(
+    ...removable.map((slot) => {
+      const row = element("li", "unequip-line");
+      row.append(
+        inventoryButton(`${slot.slotLabel} 벗기`, `${slot.name}을(를) 벗어 가방에 넣는다. 1분이 걸린다.`, () =>
+          invoke<GameView>("unequip_item", { slot: slot.slot }),
+        ),
+      );
+      return row;
+    }),
+  );
+  ui.unequipHeading.hidden = removable.length === 0;
+  ui.unequip.hidden = removable.length === 0;
 }
 
 // 직전 결과
@@ -326,7 +427,9 @@ function render(view: GameView): void {
 
   renderStatus(view.status, view.statusLabel);
   renderVitals(view.player.vitals);
+  renderEquipment(view.equipped);
   renderMinimap(view);
+  renderInventory(view);
   renderLatest(view.latestEvents, view.latestChanges);
   renderChoices(view);
   renderHistory(view.log);
@@ -360,6 +463,9 @@ function setBusy(value: boolean): void {
   ui.restart.disabled = value;
   for (const button of choiceButtons) {
     button.disabled = value || button.dataset["locked"] === "true";
+  }
+  for (const button of inventoryButtons) {
+    button.disabled = value;
   }
 }
 

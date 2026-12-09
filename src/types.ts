@@ -6,6 +6,16 @@ export type ChangeTone = "positive" | "negative" | "neutral";
 export type GameStatus = "alive" | "hospitalized" | "deceased";
 export type VitalKind = "health" | "hunger" | "temperature" | "stress" | "pain";
 export type VitalLevel = "fine" | "caution" | "danger";
+export type ItemSlot =
+  | "hat"
+  | "coat"
+  | "top"
+  | "bottom"
+  | "underwear"
+  | "socks"
+  | "shoes"
+  | "tool"
+  | "bag";
 
 export interface WeatherView {
   kind: WeatherKind;
@@ -67,6 +77,28 @@ export interface ActionView {
   successChance: number;
 }
 
+export interface SlotView {
+  slot: ItemSlot;
+  slotLabel: string;
+  name: string;
+  uid: number | null;
+  warmth: number;
+  durability: number | null;
+  maxDurability: number | null;
+  canUnequip: boolean;
+}
+
+export interface ItemView {
+  uid: number;
+  itemId: string;
+  name: string;
+  slot: ItemSlot | null;
+  warmth: number;
+  durability: number | null;
+  maxDurability: number | null;
+  canEquip: boolean;
+}
+
 export interface ChangeView {
   label: string;
   value: string;
@@ -81,6 +113,7 @@ export interface LogView {
 }
 
 export interface GameView {
+  seed: number;
   dateText: string;
   timeText: string;
   seasonLabel: string;
@@ -93,6 +126,10 @@ export interface GameView {
   player: PlayerView;
   exits: ExitView[];
   actions: ActionView[];
+  carryCount: number;
+  carryLimit: number;
+  equipped: SlotView[];
+  carried: ItemView[];
   latestEvents: LogView[];
   latestChanges: ChangeView[];
   log: LogView[];

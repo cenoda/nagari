@@ -25,6 +25,8 @@
             <figcaption class="portrait-caption">캐릭터 도트 자리</figcaption>
           </figure>
           <ul id="vitals" class="vitals"></ul>
+          <h2 class="panel-heading">착용</h2>
+          <ul id="equipment" class="equipment" aria-label="착용한 물건"></ul>
           <svg id="minimap" class="minimap" viewBox="0 0 200 150" role="img" aria-label="미니맵"></svg>
           <button id="restart-button" type="button" class="text-button">새 게임</button>
         </aside>
@@ -49,6 +51,16 @@
             <h2 id="exits-heading" class="choices-heading">갈 곳</h2>
             <ol id="exits" class="choice-list"></ol>
             <p id="choices-empty" class="empty-note" hidden></p>
+          </section>
+
+          <section class="inventory" aria-label="소지품">
+            <h2 class="choices-heading">
+              들고 있는 것
+              <span id="carry-count" class="carry-count"></span>
+            </h2>
+            <ul id="carried" class="carried"></ul>
+            <h2 id="unequip-heading" class="choices-heading">벗기</h2>
+            <ul id="unequip" class="unequip"></ul>
           </section>
 
           <details id="history-details" class="history">
