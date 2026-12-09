@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use nagari_core::content::Content;
 use nagari_core::{DEFAULT_SEED, GameSession, GameView};
@@ -25,12 +26,33 @@ fn get_state(state: tauri::State<'_, AppState>) -> Result<GameView, String> {
     Ok(session.view())
 }
 
+/// 새 게임 시드를 만든다. 시계를 읽는 곳은 이 셸 계층뿐이다.
+fn fresh_seed() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(DEFAULT_SEED, |elapsed| elapsed.as_millis() as u64)
+}
+
 /// 새 게임을 시작한다.
 #[tauri::command]
 fn new_game(state: tauri::State<'_, AppState>, seed: Option<u64>) -> Result<GameView, String> {
     let mut session = state.session.lock().map_err(|error| error.to_string())?;
-    *session = GameSession::new(state.content.clone(), seed.unwrap_or(DEFAULT_SEED));
+    *session = GameSession::new(state.content.clone(), seed.unwrap_or_else(fresh_seed));
     Ok(session.view())
+}
+
+/// 들고 있는 물건을 착용한다.
+#[tauri::command]
+fn equip_item(state: tauri::State<'_, AppState>, uid: u64) -> Result<GameView, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    session.equip(uid).map_err(|error| error.to_string())
+}
+
+/// 착용한 물건을 벗는다.
+#[tauri::command]
+fn unequip_item(state: tauri::State<'_, AppState>, slot: String) -> Result<GameView, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    session.unequip(&slot).map_err(|error| error.to_string())
 }
 
 /// 보건소 퇴원.
@@ -111,7 +133,7 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let content = load_content(app.handle())?;
-            let session = GameSession::new(content.clone(), DEFAULT_SEED);
+            let session = GameSession::new(content.clone(), fresh_seed());
             app.manage(AppState {
                 content,
                 session: Mutex::new(session),
@@ -123,7 +145,9 @@ pub fn run() {
             new_game,
             leave_hospital,
             perform_travel,
-            perform_action
+            perform_action,
+            equip_item,
+            unequip_item
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
