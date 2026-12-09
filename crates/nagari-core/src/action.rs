@@ -80,6 +80,20 @@ pub struct ActionOutcome {
     pub muscle: i32,
     #[serde(default)]
     pub skill_gain: Option<SkillGain>,
+    /// 결과로 얻는 아이템. 개수만큼 인스턴스가 생긴다.
+    #[serde(default)]
+    pub grant_items: Vec<ItemGrant>,
+    /// 참이면 착용 중인 속옷 내구도를 최대치로 되돌린다.
+    #[serde(default)]
+    pub restore_worn_underwear: bool,
+}
+
+/// 결과로 얻는 아이템 한 줄.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ItemGrant {
+    pub id: String,
+    #[serde(default)]
+    pub count: u32,
 }
 
 /// 기술 습득.
@@ -198,6 +212,8 @@ mod tests {
             money_krw: 0,
             muscle: 0,
             skill_gain: None,
+            grant_items: Vec::new(),
+            restore_worn_underwear: false,
         }
     }
 

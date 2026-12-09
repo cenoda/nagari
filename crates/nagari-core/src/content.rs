@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::action::{ActionDef, ModifierSource};
+use crate::item::{ItemDef, Items, StarterItem};
 use crate::world::{LocationDef, World, ZoneDef};
 
 /// zones.json 파일 구조.
@@ -32,11 +33,23 @@ struct ActionsFile {
     actions: Vec<ActionDef>,
 }
 
+/// items.json 파일 구조.
+#[derive(Debug, Deserialize)]
+struct ItemsFile {
+    /// 가방 없이 들 수 있는 개수.
+    carry_limit: u32,
+    #[serde(default)]
+    items: Vec<ItemDef>,
+    #[serde(default)]
+    starter: Vec<StarterItem>,
+}
+
 /// 검증된 게임 콘텐츠.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Content {
     pub world: World,
     pub actions: Vec<ActionDef>,
+    pub items: Items,
 }
 
 /// 콘텐츠 로딩 오류.
@@ -67,12 +80,13 @@ impl fmt::Display for ContentError {
 impl std::error::Error for ContentError {}
 
 impl Content {
-    /// `content/` 디렉터리에서 세 JSON 파일을 읽어 검증한다.
+    /// `content/` 디렉터리에서 네 JSON 파일을 읽어 검증한다.
     pub fn load_dir(dir: &Path) -> Result<Self, ContentError> {
         let zones = read_file(dir, "zones.json")?;
         let locations = read_file(dir, "locations.json")?;
         let actions = read_file(dir, "actions.json")?;
-        Self::from_json(&zones, &locations, &actions)
+        let items = read_file(dir, "items.json")?;
+        Self::from_json(&zones, &locations, &actions, &items)
     }
 
     /// JSON 문자열에서 콘텐츠를 만든다.
@@ -80,10 +94,12 @@ impl Content {
         zones_json: &str,
         locations_json: &str,
         actions_json: &str,
+        items_json: &str,
     ) -> Result<Self, ContentError> {
         let zones: ZonesFile = parse("zones.json", zones_json)?;
         let locations: LocationsFile = parse("locations.json", locations_json)?;
         let actions: ActionsFile = parse("actions.json", actions_json)?;
+        let items: ItemsFile = parse("items.json", items_json)?;
 
         let world = World::new(
             zones.zones,
@@ -92,6 +108,9 @@ impl Content {
             &locations.emergency_destination,
         )
         .map_err(ContentError::Validation)?;
+
+        let items = Items::new(items.items, items.starter, items.carry_limit)
+            .map_err(ContentError::Validation)?;
 
         let mut action_ids = BTreeSet::new();
         for action in &actions.actions {
@@ -147,11 +166,23 @@ impl Content {
                     )));
                 }
             }
+            for grant in [&action.success.grant_items, &action.failure.grant_items]
+                .into_iter()
+                .flatten()
+            {
+                if items.get(&grant.id).is_none() {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'이(가) 존재하지 않는 아이템 '{}'을(를) 준다",
+                        action.id, grant.id
+                    )));
+                }
+            }
         }
 
         Ok(Self {
             world,
             actions: actions.actions,
+            items,
         })
     }
 
@@ -186,6 +217,7 @@ fn parse<T: for<'de> Deserialize<'de>>(file: &'static str, json: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::ItemSlot;
 
     const ZONES: &str = r#"{
         "zones": [
@@ -203,6 +235,7 @@ mod tests {
                 "name": "집",
                 "description": "작은 집",
                 "map": { "x": 0, "y": 0 },
+                "sheltered": true,
                 "connections": [
                     { "to": "hall", "base_minutes": 4, "outdoor": true }
                 ]
@@ -213,6 +246,7 @@ mod tests {
                 "name": "회관",
                 "description": "마을 회관",
                 "map": { "x": 0, "y": 2 },
+                "sheltered": false,
                 "connections": [
                     { "to": "home", "base_minutes": 4, "outdoor": true }
                 ]
@@ -238,13 +272,43 @@ mod tests {
         ]
     }"#;
 
+    const ITEMS: &str = r#"{
+        "carry_limit": 6,
+        "items": [
+            { "id": "shirt", "name": "셔츠", "description": "긴소매", "slot": "top", "warmth": 4 },
+            { "id": "bag", "name": "가방", "description": "천 가방", "slot": "bag", "capacity": 4 },
+            {
+                "id": "underwear",
+                "name": "속옷",
+                "description": "면",
+                "slot": "underwear",
+                "warmth": 1,
+                "max_durability": 10
+            },
+            { "id": "rope", "name": "밧줄", "description": "밧줄" }
+        ],
+        "starter": [
+            { "id": "shirt", "equipped": true },
+            { "id": "underwear", "equipped": true },
+            { "id": "bag", "equipped": true },
+            { "id": "rope" }
+        ]
+    }"#;
+
     #[test]
     fn loads_valid_fixture() {
-        let content = Content::from_json(ZONES, LOCATIONS, ACTIONS).unwrap();
+        let content = Content::from_json(ZONES, LOCATIONS, ACTIONS, ITEMS).unwrap();
         assert_eq!(content.world.start_location(), "home");
         assert_eq!(content.actions_at("home").count(), 1);
         assert_eq!(content.actions_at("hall").count(), 0);
         assert!(content.action("rest").is_some());
+        assert_eq!(content.items.carry_limit(), 6);
+        assert_eq!(content.items.starter().len(), 4);
+        assert_eq!(
+            content.items.get("bag").and_then(|def| def.slot),
+            Some(ItemSlot::Bag)
+        );
+        assert!(content.items.get("ghost").is_none());
     }
 
     #[test]
@@ -253,7 +317,7 @@ mod tests {
             "\"zone_id\": \"village\",\n                \"name\": \"회관\"",
             "\"zone_id\": \"ghost\",\n                \"name\": \"회관\"",
         );
-        let error = Content::from_json(ZONES, &broken, ACTIONS).unwrap_err();
+        let error = Content::from_json(ZONES, &broken, ACTIONS, ITEMS).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -263,20 +327,27 @@ mod tests {
             "{ \"to\": \"hall\", \"base_minutes\": 4, \"outdoor\": true }",
             "{ \"to\": \"nowhere\", \"base_minutes\": 4, \"outdoor\": true }",
         );
-        assert!(Content::from_json(ZONES, &broken, ACTIONS).is_err());
+        assert!(Content::from_json(ZONES, &broken, ACTIONS, ITEMS).is_err());
+    }
+
+    #[test]
+    fn rejects_location_without_sheltered_flag() {
+        let broken = LOCATIONS.replacen("        \"sheltered\": true,\n", "", 1);
+        let error = Content::from_json(ZONES, &broken, ACTIONS, ITEMS).unwrap_err();
+        assert!(matches!(error, ContentError::Parse { .. }));
     }
 
     #[test]
     fn rejects_unknown_action_location() {
         let broken = ACTIONS.replace("\"location_id\": \"home\"", "\"location_id\": \"ghost\"");
-        let error = Content::from_json(ZONES, LOCATIONS, &broken).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
     #[test]
     fn rejects_invalid_modifier_source() {
         let broken = ACTIONS.replace("\"skill:fishing\"", "\"magic:fire\"");
-        let error = Content::from_json(ZONES, LOCATIONS, &broken).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -286,7 +357,7 @@ mod tests {
             "\"base_minutes\": 30,",
             "\"cost_krw\": -100,\n                \"base_minutes\": 30,",
         );
-        let error = Content::from_json(ZONES, LOCATIONS, &broken).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -298,13 +369,81 @@ mod tests {
             .map(|(body, _)| body.trim())
             .unwrap();
         let doubled = format!(r#"{{ "actions": [ {body}, {body} ] }}"#);
-        let error = Content::from_json(ZONES, LOCATIONS, &doubled).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &doubled, ITEMS).unwrap_err();
+        assert!(matches!(error, ContentError::Validation(_)));
+    }
+
+    #[test]
+    fn rejects_grant_of_unknown_item() {
+        let broken = ACTIONS.replace(
+            "\"success\": { \"message\": \"쉬었다\", \"stress\": -5 }",
+            "\"success\": { \"message\": \"쉬었다\", \"grant_items\": [ { \"id\": \"ghost\", \"count\": 1 } ] }",
+        );
+        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err();
+        assert!(matches!(error, ContentError::Validation(_)));
+    }
+
+    #[test]
+    fn rejects_duplicate_item_ids() {
+        let doubled = ITEMS.replace(
+            "{ \"id\": \"rope\", \"name\": \"밧줄\", \"description\": \"밧줄\" }",
+            "{ \"id\": \"rope\", \"name\": \"밧줄\", \"description\": \"밧줄\" }, { \"id\": \"rope\", \"name\": \"밧줄\", \"description\": \"밧줄\" }",
+        );
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &doubled).unwrap_err();
+        assert!(matches!(error, ContentError::Validation(_)));
+    }
+
+    #[test]
+    fn rejects_unknown_item_slot() {
+        let broken = ITEMS.replace("\"slot\": \"top\"", "\"slot\": \"gloves\"");
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        assert!(matches!(error, ContentError::Parse { .. }));
+    }
+
+    #[test]
+    fn rejects_bag_without_capacity() {
+        let broken = ITEMS.replace("\"capacity\": 4", "\"capacity\": 0");
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        assert!(matches!(error, ContentError::Validation(_)));
+    }
+
+    #[test]
+    fn rejects_underwear_without_durability() {
+        let broken = ITEMS.replace("\"max_durability\": 10", "\"max_durability\": 0");
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        assert!(matches!(error, ContentError::Validation(_)));
+    }
+
+    #[test]
+    fn rejects_starter_with_unknown_id() {
+        let broken = ITEMS.replace("{ \"id\": \"rope\" }", "{ \"id\": \"ghost\" }");
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        assert!(matches!(error, ContentError::Validation(_)));
+    }
+
+    #[test]
+    fn rejects_starter_wearing_two_items_in_one_slot() {
+        let broken = ITEMS.replace(
+            "{ \"id\": \"rope\" }",
+            "{ \"id\": \"shirt\", \"equipped\": true }",
+        );
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        assert!(matches!(error, ContentError::Validation(_)));
+    }
+
+    #[test]
+    fn rejects_starter_wearing_an_item_without_slot() {
+        let broken = ITEMS.replace(
+            "{ \"id\": \"rope\" }",
+            "{ \"id\": \"rope\", \"equipped\": true }",
+        );
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
     #[test]
     fn rejects_malformed_json() {
-        let error = Content::from_json("{", LOCATIONS, ACTIONS).unwrap_err();
+        let error = Content::from_json("{", LOCATIONS, ACTIONS, ITEMS).unwrap_err();
         assert!(matches!(error, ContentError::Parse { .. }));
     }
 
@@ -340,5 +479,34 @@ mod tests {
                 assert!(content.world.location(&connection.to).is_some());
             }
         }
+
+        // 시작 복장이 일곱 의복 슬롯을 채운다.
+        let mut worn = BTreeSet::new();
+        for row in content.items.starter() {
+            let def = content
+                .items
+                .get(&row.id)
+                .unwrap_or_else(|| panic!("시작 소지품 id 누락: {}", row.id));
+            if row.equipped {
+                let slot = def
+                    .slot
+                    .expect("착용하는 시작 소지품에는 슬롯이 있어야 한다");
+                assert!(worn.insert(slot), "같은 슬롯을 두 번 착용했다: {slot:?}");
+            }
+        }
+        for slot in [
+            ItemSlot::Coat,
+            ItemSlot::Top,
+            ItemSlot::Bottom,
+            ItemSlot::Underwear,
+            ItemSlot::Socks,
+            ItemSlot::Shoes,
+            ItemSlot::Bag,
+        ] {
+            assert!(worn.contains(&slot), "시작 복장 누락: {slot:?}");
+        }
+
+        // 마을회관 보급품이 데이터에 있다.
+        assert!(content.items.get("cotton_underwear").is_some());
     }
 }

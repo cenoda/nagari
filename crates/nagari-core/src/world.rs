@@ -21,6 +21,8 @@ pub struct LocationDef {
     pub description: String,
     /// 미니맵 좌표. 북쪽이 위(`y`가 작을수록 북쪽)인 섬 전체 기준 격자다.
     pub map: MapPosition,
+    /// 실내인지. 체온이 쾌적 목표로 돌아가는 기준이다.
+    pub sheltered: bool,
     #[serde(default)]
     pub connections: Vec<ConnectionDef>,
 }
@@ -195,6 +197,12 @@ impl World {
             .collect()
     }
 
+    /// 장소가 실내인지.
+    pub fn is_sheltered(&self, location_id: &str) -> bool {
+        self.location(location_id)
+            .is_some_and(|location| location.sheltered)
+    }
+
     /// 시작 장소 id.
     pub fn start_location(&self) -> &str {
         &self.start_location
@@ -234,6 +242,7 @@ mod tests {
             name: id.to_string(),
             description: String::new(),
             map: MapPosition { x: 0, y: 0 },
+            sheltered: false,
             connections,
         }
     }

@@ -8,6 +8,7 @@
       "name": "주인공 집",
       "description": "바닷바람에 지붕이 조금 삐걱대는 작은 기와집. 마루 끝에는 젖은 고무장화가 가지런히 놓여 있다.",
       "map": { "x": 1, "y": 2 },
+      "sheltered": true,
       "connections": [
         { "to": "neighbor_house", "base_minutes": 3, "outdoor": true },
         { "to": "village_hall", "base_minutes": 12, "outdoor": true }
@@ -19,6 +20,7 @@
       "name": "이웃집",
       "description": "담장 하나를 사이에 둔 이웃집. 마당에는 널어 둔 멸치가 파란 그물 위에서 말라가고 있다.",
       "map": { "x": 1, "y": 0 },
+      "sheltered": true,
       "connections": [
         { "to": "home", "base_minutes": 3, "outdoor": true },
         { "to": "alley_laundry", "base_minutes": 2, "outdoor": true }
@@ -30,6 +32,7 @@
       "name": "골목 빨래터",
       "description": "골목 안쪽의 공동 빨래터. 수도꼭지 옆 콘크리트 바닥이 늘 젖어 있고, 빨랫줄이 두 집 담장을 잇는다.",
       "map": { "x": 3, "y": 0 },
+      "sheltered": false,
       "connections": [
         { "to": "neighbor_house", "base_minutes": 2, "outdoor": true },
         { "to": "shared_warehouse", "base_minutes": 3, "outdoor": true }
@@ -41,6 +44,7 @@
       "name": "공용 창고",
       "description": "마을 사람들이 함께 쓰는 공용 창고. 쌀가마니와 낡은 농기구, 접어 둔 어망이 어둠 속에 쌓여 있다.",
       "map": { "x": 5, "y": 1 },
+      "sheltered": true,
       "connections": [
         { "to": "alley_laundry", "base_minutes": 3, "outdoor": true },
         { "to": "village_hall", "base_minutes": 8, "outdoor": true }
@@ -52,6 +56,7 @@
       "name": "마을회관",
       "description": "마을회관. 게시판에는 방금 붙인 듯한 공지가 겹겹이 붙어 있고, 안쪽에서는 장기판 소리가 들린다.",
       "map": { "x": 4, "y": 4 },
+      "sheltered": true,
       "connections": [
         { "to": "shared_warehouse", "base_minutes": 8, "outdoor": true },
         { "to": "home", "base_minutes": 12, "outdoor": true },
@@ -67,6 +72,7 @@
       "name": "보건소",
       "description": "마을 보건소. 하얀 타일 벽과 소독약 냄새, 대기 의자에 놓인 오래된 잡지가 눈에 들어온다.",
       "map": { "x": 3, "y": 6 },
+      "sheltered": true,
       "connections": [
         { "to": "village_hall", "base_minutes": 3, "outdoor": true },
         { "to": "nonghyup_mart", "base_minutes": 3, "outdoor": true }
@@ -78,6 +84,7 @@
       "name": "농협 마트",
       "description": "농협 마트. 좁은 매장 안에 생필품과 과자가 빼곡하고, 한쪽 매점에서는 국수 냄새가 올라온다.",
       "map": { "x": 5, "y": 6 },
+      "sheltered": true,
       "connections": [
         { "to": "village_hall", "base_minutes": 4, "outdoor": true },
         { "to": "health_center", "base_minutes": 3, "outdoor": true }
@@ -89,6 +96,7 @@
       "name": "우체국",
       "description": "작은 우체국. 창구 뒤 벽에 부치지 못한 소포가 가지런히 쌓여 있다.",
       "map": { "x": 6, "y": 5 },
+      "sheltered": true,
       "connections": [
         { "to": "village_hall", "base_minutes": 2, "outdoor": true },
         { "to": "passenger_pier", "base_minutes": 10, "outdoor": true }
@@ -100,6 +108,7 @@
       "name": "파출소",
       "description": "파출소. 순찰에서 돌아온 경찰관이 방파제 쪽 날씨를 걱정하며 라디오를 듣고 있다.",
       "map": { "x": 2, "y": 4 },
+      "sheltered": true,
       "connections": [
         { "to": "village_hall", "base_minutes": 5, "outdoor": true }
       ]
@@ -110,6 +119,7 @@
       "name": "여객선 부두",
       "description": "여객선 부두. 매표소 창문에 오늘의 결항 여부가 적힌 종이가 붙어 있다.",
       "map": { "x": 7, "y": 9 },
+      "sheltered": false,
       "connections": [
         { "to": "post_office", "base_minutes": 10, "outdoor": true },
         { "to": "fishing_dock", "base_minutes": 3, "outdoor": true }
@@ -121,6 +131,7 @@
       "name": "어선 선착장",
       "description": "어선 선착장. 새벽 조업을 마친 배들이 밧줄을 풀어 둔 채 흔들리고, 그물이 널려 있다.",
       "map": { "x": 5, "y": 10 },
+      "sheltered": false,
       "connections": [
         { "to": "passenger_pier", "base_minutes": 3, "outdoor": true },
         { "to": "auction_house", "base_minutes": 2, "outdoor": true },
@@ -134,6 +145,7 @@
       "name": "수협 위판장",
       "description": "수협 위판장. 파란 플라스틱 상자와 얼음물이 가득하고, 경매 안내판이 걸려 있다.",
       "map": { "x": 4, "y": 12 },
+      "sheltered": true,
       "connections": [
         { "to": "fishing_dock", "base_minutes": 2, "outdoor": true }
       ]
@@ -144,6 +156,7 @@
       "name": "선박 수리소",
       "description": "선박 수리소. 거대한 배 한 척이 받침대 위에 올라가 있고, 용접 불빛이 간헐적으로 번뜩인다.",
       "map": { "x": 3, "y": 10 },
+      "sheltered": true,
       "connections": [
         { "to": "fishing_dock", "base_minutes": 4, "outdoor": true }
       ]
@@ -154,6 +167,7 @@
       "name": "방파제",
       "description": "방파제. 테트라포드 사이로 파도가 부서지고, 끝머리에는 낚싯대를 세운 사람들이 드문드문 서 있다.",
       "map": { "x": 7, "y": 12 },
+      "sheltered": false,
       "connections": [
         { "to": "fishing_dock", "base_minutes": 6, "outdoor": true }
       ]

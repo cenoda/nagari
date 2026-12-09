@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::action::{self, ActionDef, ActionOutcome};
 use crate::content::Content;
+use crate::item::{ITEM_SLOTS, ItemSlot, Items};
 use crate::player::{Player, VITAL_KINDS, VitalKind, VitalLevel};
 use crate::rng::CoreRng;
 use crate::time::GameDateTime;
@@ -27,8 +28,22 @@ pub const HUNGER_TICK_MINUTES: u32 = 30;
 pub const STRESS_TICK_MINUTES: u32 = 120;
 /// 통증이 줄어드는 주기(분).
 pub const PAIN_RECOVERY_MINUTES: u32 = 180;
-/// 체온 쾌적도가 50으로 돌아오는 주기(분).
+/// 착용·해제에 드는 시간(분).
+pub const EQUIP_MINUTES: u32 = 1;
+/// 체온 쾌적도가 쾌적 목표로 돌아오는 주기(분).
 pub const TEMPERATURE_TICK_MINUTES: u32 = 60;
+/// 야외에서 쾌적하다고 느끼는 기준 기온(°C).
+pub const EXPOSED_COMFORT_AMBIENT_C: i32 = 16;
+/// 야외 기준 기온 1도당 쾌적 목표가 움직이는 양.
+pub const EXPOSED_COMFORT_PER_DEGREE: i32 = 2;
+/// 비가 오는데 외투가 없을 때의 쾌적 목표 보정.
+pub const RAIN_WITHOUT_COAT_PENALTY: i32 = 8;
+/// 착용한 속옷 내구도가 1 줄어드는 주기(분).
+pub const UNDERWEAR_WEAR_MINUTES: u32 = 180;
+/// 기본 속옷을 보내 주는 장소.
+pub const HALL_SUPPLY_LOCATION: &str = "village_hall";
+/// 마을회관이 보내 주는 기본 속옷.
+pub const HALL_SUPPLY_ITEM: &str = "cotton_underwear";
 /// 이 배고픔 이상이면 체력이 줄어든다.
 pub const STARVATION_HUNGER: i32 = 80;
 /// 굶주림으로 체력이 줄어드는 주기(분).
@@ -82,6 +97,18 @@ pub enum SessionError {
     Hospitalized,
     /// 사망한 상태에서는 행동할 수 없다.
     Deceased,
+    /// 들고 있는 물건 중에 그 uid가 없다.
+    UnknownItem(u64),
+    /// 착용 슬롯이 없는 물건이라 입을 수 없다.
+    ItemHasNoSlot(String),
+    /// 존재하지 않는 착용 슬롯이다.
+    UnknownSlot(String),
+    /// 슬롯이 비어 있다.
+    EmptySlot(String),
+    /// 속옷은 벗을 수 없고 갈아입기만 할 수 있다.
+    UnderwearCannotBeRemoved,
+    /// 더 들 수 있는 물건이 없다.
+    CarryFull { limit: u32 },
 }
 
 impl fmt::Display for SessionError {
@@ -114,6 +141,18 @@ impl fmt::Display for SessionError {
                 write!(f, "보건소에서 회복 중이라 먼저 퇴원해야 한다")
             }
             SessionError::Deceased => write!(f, "이미 사망했다. 새 게임으로 다시 시작해야 한다"),
+            SessionError::UnknownItem(uid) => write!(f, "소지품에 없는 물건이다: {uid}"),
+            SessionError::ItemHasNoSlot(name) => {
+                write!(f, "'{name}'은(는) 몸에 걸칠 수 있는 물건이 아니다")
+            }
+            SessionError::UnknownSlot(slot) => write!(f, "존재하지 않는 착용 슬롯이다: {slot}"),
+            SessionError::EmptySlot(slot) => write!(f, "{slot} 칸이 비어 있다"),
+            SessionError::UnderwearCannotBeRemoved => {
+                write!(f, "속옷은 벗을 수 없다. 다른 속옷으로 갈아입어야 한다")
+            }
+            SessionError::CarryFull { limit } => {
+                write!(f, "더 들 수 있는 물건이 없다 (한도 {limit}개)")
+            }
         }
     }
 }
@@ -161,9 +200,11 @@ struct TurnSnapshot {
 pub struct GameSession {
     world: World,
     actions: Vec<ActionDef>,
+    items: Items,
     player: Player,
     clock: GameDateTime,
     turn: u32,
+    seed: u64,
     weather: Weather,
     minutes_until_weather_change: u32,
     rng: CoreRng,
@@ -177,6 +218,9 @@ pub struct GameSession {
     pain_tick: u32,
     temperature_tick: u32,
     starvation_tick: u32,
+    underwear_tick: u32,
+    /// 내구도 주기를 세고 있는 속옥 인스턴스.
+    underwear_uid: Option<u64>,
 }
 
 impl GameSession {
@@ -187,7 +231,11 @@ impl GameSession {
 
     /// 시작 시각을 지정해 새 게임을 만든다.
     pub fn with_start(content: Content, seed: u64, start: GameDateTime) -> Self {
-        let Content { world, actions } = content;
+        let Content {
+            world,
+            actions,
+            items,
+        } = content;
         let mut rng = CoreRng::from_seed(seed);
         let weather = Weather::generate(&mut rng, start.season(), start.hour);
         let location = world.start_location().to_string();
@@ -196,12 +244,18 @@ impl GameSession {
             .map(|def| def.name.clone())
             .unwrap_or_else(|| location.clone());
 
+        let mut player = Player::starter();
+        player.inventory = crate::item::Inventory::from_starter(&items);
+        let underwear_uid = player.inventory.equipped_uid(ItemSlot::Underwear);
+
         let mut session = Self {
             world,
             actions,
-            player: Player::starter(),
+            items,
+            player,
             clock: start,
             turn: 0,
+            seed,
             weather,
             minutes_until_weather_change: WEATHER_INTERVAL_MINUTES,
             rng,
@@ -215,6 +269,8 @@ impl GameSession {
             pain_tick: PAIN_RECOVERY_MINUTES,
             temperature_tick: TEMPERATURE_TICK_MINUTES,
             starvation_tick: STARVATION_HEALTH_TICK_MINUTES,
+            underwear_tick: UNDERWEAR_WEAR_MINUTES,
+            underwear_uid,
         };
 
         let opening = format!(
@@ -314,8 +370,42 @@ impl GameSession {
             Vec::new()
         };
 
+        let carried_count = u32::try_from(self.player.inventory.carried_len()).unwrap_or(u32::MAX);
+        let carry_limit = self.player.inventory.carry_limit(&self.items);
+        let equipped = ITEM_SLOTS
+            .into_iter()
+            .map(|slot| self.slot_view(slot, can_act, carried_count < carry_limit))
+            .collect();
+        let carried = self
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .map(|instance| {
+                let def = self.items.get(&instance.item_id);
+                ItemView {
+                    uid: instance.uid,
+                    item_id: instance.item_id.clone(),
+                    name: def.map_or_else(
+                        || instance.item_id.clone(),
+                        |definition| definition.name.clone(),
+                    ),
+                    slot: def.and_then(|definition| definition.slot),
+                    warmth: def.map_or(0, |definition| definition.warmth),
+                    durability: def
+                        .filter(|definition| definition.has_durability())
+                        .map(|_| instance.durability),
+                    max_durability: def
+                        .filter(|definition| definition.has_durability())
+                        .map(|definition| definition.max_durability),
+                    can_equip: can_act && def.is_some_and(|definition| definition.slot.is_some()),
+                }
+            })
+            .collect();
+
         let log_start = self.log.len().saturating_sub(VIEW_LOG_LIMIT);
         GameView {
+            seed: self.seed,
             date_text: self.clock.date_label(),
             time_text: self.clock.time_label(),
             season_label: self.clock.season().label().to_string(),
@@ -351,12 +441,50 @@ impl GameSession {
             },
             exits,
             actions,
+            carry_count: carried_count,
+            carry_limit,
+            equipped,
+            carried,
             latest_events: self.latest_events.iter().map(LogEntry::to_view).collect(),
             latest_changes: self.latest_changes.clone(),
             log: self.log[log_start..]
                 .iter()
                 .map(LogEntry::to_view)
                 .collect(),
+        }
+    }
+
+    /// 슬롯 한 칸의 표시 상태.
+    fn slot_view(&self, slot: ItemSlot, can_act: bool, has_room: bool) -> SlotView {
+        let Some(instance) = self.player.inventory.equipped(slot) else {
+            return SlotView {
+                slot,
+                slot_label: slot.label().to_string(),
+                name: slot.empty_label(),
+                uid: None,
+                warmth: 0,
+                durability: None,
+                max_durability: None,
+                can_unequip: false,
+            };
+        };
+        let def = self.items.get(&instance.item_id);
+        SlotView {
+            slot,
+            slot_label: slot.label().to_string(),
+            name: def.map_or_else(
+                || instance.item_id.clone(),
+                |definition| definition.name.clone(),
+            ),
+            uid: Some(instance.uid),
+            warmth: def.map_or(0, |definition| definition.warmth),
+            durability: def
+                .filter(|definition| definition.has_durability())
+                .map(|_| instance.durability),
+            max_durability: def
+                .filter(|definition| definition.has_durability())
+                .map(|definition| definition.max_durability),
+            can_unequip: can_act && slot != ItemSlot::Underwear && has_room,
         }
     }
 
@@ -423,8 +551,88 @@ impl GameSession {
             LogKind::Travel,
             format!("{origin_name}에서 {destination_name}까지 {minutes}분 걸어 이동했다."),
         );
+        self.supply_hall_underwear();
         self.check_emergency();
         self.latest_changes = self.build_changes(&before, minutes);
+        Ok(self.view())
+    }
+
+    /// 들고 있는 물건을 해당 슬롯에 착용한다. 1분이 걸린다.
+    pub fn equip(&mut self, uid: u64) -> Result<GameView, SessionError> {
+        self.ensure_can_act()?;
+
+        let Some(instance) = self.player.inventory.carried_instance(uid).cloned() else {
+            return Err(SessionError::UnknownItem(uid));
+        };
+        let Some(def) = self.items.get(&instance.item_id).cloned() else {
+            return Err(SessionError::UnknownItem(uid));
+        };
+        let Some(slot) = def.slot else {
+            return Err(SessionError::ItemHasNoSlot(def.name));
+        };
+        let previous_name = self
+            .player
+            .inventory
+            .equipped(slot)
+            .and_then(|previous| self.items.get(&previous.item_id))
+            .map(|previous| previous.name.clone());
+
+        let before = self.capture_snapshot();
+        self.latest_events.clear();
+        self.turn += 1;
+        self.advance_minutes(EQUIP_MINUTES);
+        self.player.inventory.remove_carried(uid);
+        if let Some(previous) = self.player.inventory.place_equipped(slot, instance) {
+            self.player.inventory.add_carried_instance(previous);
+        }
+        let text = match previous_name {
+            Some(previous) => format!(
+                "{}을(를) 벗고 {}을(를) {}.",
+                previous,
+                def.name,
+                equip_verb(slot)
+            ),
+            None => format!("{}을(를) {}.", def.name, equip_verb(slot)),
+        };
+        self.push_log(LogKind::Action, text);
+        self.check_emergency();
+        self.latest_changes = self.build_changes(&before, EQUIP_MINUTES);
+        Ok(self.view())
+    }
+
+    /// 슬롯에 착용한 물건을 가방으로 넣는다. 1분이 걸린다.
+    pub fn unequip(&mut self, slot_key: &str) -> Result<GameView, SessionError> {
+        self.ensure_can_act()?;
+
+        let slot = ItemSlot::parse(slot_key)
+            .ok_or_else(|| SessionError::UnknownSlot(slot_key.to_string()))?;
+        if slot == ItemSlot::Underwear {
+            return Err(SessionError::UnderwearCannotBeRemoved);
+        }
+        let Some(instance) = self.player.inventory.equipped(slot).cloned() else {
+            return Err(SessionError::EmptySlot(slot.label().to_string()));
+        };
+        let limit = self.player.inventory.carry_limit(&self.items);
+        if u32::try_from(self.player.inventory.carried_len()).unwrap_or(u32::MAX) >= limit {
+            return Err(SessionError::CarryFull { limit });
+        }
+        let name = self
+            .items
+            .get(&instance.item_id)
+            .map_or_else(|| instance.item_id.clone(), |def| def.name.clone());
+
+        let before = self.capture_snapshot();
+        self.latest_events.clear();
+        self.turn += 1;
+        self.advance_minutes(EQUIP_MINUTES);
+        self.player.inventory.take_equipped(slot);
+        self.player.inventory.add_carried_instance(instance);
+        self.push_log(
+            LogKind::Action,
+            format!("{}을(를) 벗어 가방에 넣었다.", name),
+        );
+        self.check_emergency();
+        self.latest_changes = self.build_changes(&before, EQUIP_MINUTES);
         Ok(self.view())
     }
 
@@ -478,9 +686,12 @@ impl GameSession {
         self.latest_events.clear();
         self.turn += 1;
         self.player.money_krw -= definition.cost_krw;
-        self.apply_outcome(outcome);
+        let notes = self.apply_outcome(outcome);
         self.advance_minutes(minutes);
         self.push_log(LogKind::Action, text);
+        for note in notes {
+            self.push_log(LogKind::Action, note);
+        }
         self.check_emergency();
         self.latest_changes = self.build_changes(&before, minutes);
         Ok(self.view())
@@ -634,7 +845,7 @@ impl GameSession {
         }
     }
 
-    fn apply_outcome(&mut self, outcome: &ActionOutcome) {
+    fn apply_outcome(&mut self, outcome: &ActionOutcome) -> Vec<String> {
         let vitals = &mut self.player.vitals;
         vitals.health += outcome.health;
         vitals.hunger += outcome.hunger;
@@ -649,6 +860,114 @@ impl GameSession {
             let skill = self.player.skills.entry(gain.id.clone()).or_insert(0);
             *skill = (*skill + gain.amount).max(0);
         }
+
+        let mut notes = Vec::new();
+        for grant in &outcome.grant_items {
+            notes.extend(self.grant_items(&grant.id, grant.count));
+        }
+        if outcome.restore_worn_underwear && self.restore_worn_underwear() {
+            notes.push("속옷도 함께 빨아 말렸다.".to_string());
+        }
+        notes
+    }
+
+    /// 아이템을 개수만큼 얻는다. 가방이 가득 차면 남은 것은 두고 온다.
+    fn grant_items(&mut self, item_id: &str, count: u32) -> Vec<String> {
+        let Some(def) = self.items.get(item_id).cloned() else {
+            return Vec::new();
+        };
+        let durability = def.initial_durability();
+        let mut taken = 0;
+        let mut left = 0;
+        for _ in 0..count {
+            let limit = self.player.inventory.carry_limit(&self.items);
+            let carried = u32::try_from(self.player.inventory.carried_len()).unwrap_or(u32::MAX);
+            if carried >= limit {
+                left += 1;
+            } else {
+                self.player.inventory.add_carried(item_id, durability);
+                taken += 1;
+            }
+        }
+
+        let mut notes = Vec::new();
+        if taken > 0 {
+            notes.push(format!("{} {}개를 챙겼다.", def.name, taken));
+        }
+        if left > 0 {
+            notes.push(format!(
+                "가방이 가득 차 {} {}개는 두고 왔다.",
+                def.name, left
+            ));
+        }
+        notes
+    }
+
+    /// 착용 중인 속옷을 최대 내구도로 되돌린다. 입고 있지 않으면 아무 일도 없다.
+    fn restore_worn_underwear(&mut self) -> bool {
+        let Some(item_id) = self
+            .player
+            .inventory
+            .equipped(ItemSlot::Underwear)
+            .map(|instance| instance.item_id.clone())
+        else {
+            return false;
+        };
+        let Some(max_durability) = self.items.get(&item_id).map(|def| def.max_durability) else {
+            return false;
+        };
+        let Some(instance) = self.player.inventory.equipped_mut(ItemSlot::Underwear) else {
+            return false;
+        };
+        instance.durability = max_durability;
+        true
+    }
+
+    /// 마을회관에 도착했는데 속옷이 하나도 없으면 기본 보급품을 받는다.
+    fn supply_hall_underwear(&mut self) {
+        if self.location != HALL_SUPPLY_LOCATION || self.items.get(HALL_SUPPLY_ITEM).is_none() {
+            return;
+        }
+        if self.player.inventory.owns(HALL_SUPPLY_ITEM) {
+            return;
+        }
+
+        let durability = self
+            .items
+            .get(HALL_SUPPLY_ITEM)
+            .map_or(0, |def| def.initial_durability());
+        let limit = self.player.inventory.carry_limit(&self.items);
+        let carried = u32::try_from(self.player.inventory.carried_len()).unwrap_or(u32::MAX);
+        if carried < limit {
+            self.player
+                .inventory
+                .add_carried(HALL_SUPPLY_ITEM, durability);
+        } else {
+            self.player
+                .inventory
+                .add_worn(ItemSlot::Underwear, HALL_SUPPLY_ITEM, durability);
+        }
+        self.push_log(
+            LogKind::System,
+            "마을회관에서 기본 속옷을 보내 주었다.".to_string(),
+        );
+    }
+
+    /// 지금 장소와 날씨·복장에 따른 체온 쾌적 목표.
+    fn comfort_target(&self) -> i32 {
+        if self.world.is_sheltered(&self.location) {
+            return 50;
+        }
+        let ambient = i32::from(self.weather.ambient_temperature_c(self.clock.hour));
+        let warmth = self.player.inventory.warmth_sum(&self.items);
+        let mut target =
+            50 + (ambient - EXPOSED_COMFORT_AMBIENT_C) * EXPOSED_COMFORT_PER_DEGREE + warmth;
+        if self.weather.kind == WeatherKind::Rain
+            && self.player.inventory.equipped(ItemSlot::Coat).is_none()
+        {
+            target -= RAIN_WITHOUT_COAT_PENALTY;
+        }
+        target.clamp(0, 100)
     }
 
     fn advance_minutes(&mut self, minutes: u32) {
@@ -697,13 +1016,14 @@ impl GameSession {
             self.pain_tick = PAIN_RECOVERY_MINUTES;
         }
 
-        if self.player.vitals.temperature == 50 {
+        let target = self.comfort_target();
+        if self.player.vitals.temperature == target {
             self.temperature_tick = TEMPERATURE_TICK_MINUTES;
         } else {
             self.temperature_tick = self.temperature_tick.saturating_sub(1);
             if self.temperature_tick == 0 {
                 self.temperature_tick = TEMPERATURE_TICK_MINUTES;
-                if self.player.vitals.temperature < 50 {
+                if self.player.vitals.temperature < target {
                     self.player.vitals.temperature += 1;
                 } else {
                     self.player.vitals.temperature -= 1;
@@ -721,7 +1041,44 @@ impl GameSession {
             self.starvation_tick = STARVATION_HEALTH_TICK_MINUTES;
         }
 
+        self.tick_underwear();
         self.player.vitals.clamp();
+    }
+
+    /// 착용한 속옥의 내구도를 줄이고, 다 닳으면 옷을 벗겨 버린다.
+    fn tick_underwear(&mut self) {
+        let Some(uid) = self.player.inventory.equipped_uid(ItemSlot::Underwear) else {
+            self.underwear_uid = None;
+            self.underwear_tick = UNDERWEAR_WEAR_MINUTES;
+            return;
+        };
+        if self.underwear_uid != Some(uid) {
+            // 새로 간아입은 속옷은 주기를 처음부터 센다.
+            self.underwear_uid = Some(uid);
+            self.underwear_tick = UNDERWEAR_WEAR_MINUTES;
+            return;
+        }
+        self.underwear_tick = self.underwear_tick.saturating_sub(1);
+        if self.underwear_tick > 0 {
+            return;
+        }
+        self.underwear_tick = UNDERWEAR_WEAR_MINUTES;
+
+        let worn_out = match self.player.inventory.equipped_mut(ItemSlot::Underwear) {
+            Some(instance) => {
+                instance.durability = instance.durability.saturating_sub(1);
+                instance.durability == 0
+            }
+            None => false,
+        };
+        if worn_out {
+            self.player.inventory.take_equipped(ItemSlot::Underwear);
+            self.underwear_uid = None;
+            self.push_log(
+                LogKind::Danger,
+                "입고 있던 속옷이 다 해어져 버렸다.".to_string(),
+            );
+        }
     }
 
     /// 체력 0이면 보건소 이송과 생존 판정을 수행한다.
@@ -837,10 +1194,23 @@ fn skill_label(id: &str) -> &str {
     }
 }
 
+/// 슬롯에 맞는 착용 동사.
+fn equip_verb(slot: ItemSlot) -> &'static str {
+    match slot {
+        ItemSlot::Hat => "쓰고 나섰다",
+        ItemSlot::Socks | ItemSlot::Shoes => "신었다",
+        ItemSlot::Bag => "멨다",
+        ItemSlot::Tool => "챙겨 들었다",
+        ItemSlot::Coat | ItemSlot::Top | ItemSlot::Bottom | ItemSlot::Underwear => "입었다",
+    }
+}
+
 /// 화면에 전달하는 전체 상태.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameView {
+    /// 새 게임에 쓰인 시드. 화면 상태줄에는 표시하지 않는다.
+    pub seed: u64,
     pub date_text: String,
     pub time_text: String,
     pub season_label: String,
@@ -853,6 +1223,14 @@ pub struct GameView {
     pub player: PlayerView,
     pub exits: Vec<ExitView>,
     pub actions: Vec<ActionView>,
+    /// 들고 있는 개수. 착용한 물건은 세지 않는다.
+    pub carry_count: u32,
+    /// 지금 적용되는 소지 한도. 착용한 가방의 수용량이 더해진다.
+    pub carry_limit: u32,
+    /// 아홉 슬롯. `ITEM_SLOTS` 순서.
+    pub equipped: Vec<SlotView>,
+    /// 들고 있는 물건들.
+    pub carried: Vec<ItemView>,
     pub latest_events: Vec<LogView>,
     pub latest_changes: Vec<ChangeView>,
     pub log: Vec<LogView>,
@@ -934,6 +1312,39 @@ pub struct ActionView {
     pub base_minutes: u32,
     pub estimated_minutes: u32,
     pub success_chance: i32,
+}
+
+/// 착용 슬롯 한 칸의 표시 상태.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotView {
+    pub slot: ItemSlot,
+    /// 슬롯 이름. 예: `모자`
+    pub slot_label: String,
+    /// 착용한 물건 이름. 비어 있으면 코어가 정한 빈 칸 문구다.
+    pub name: String,
+    pub uid: Option<u64>,
+    pub warmth: i32,
+    /// 내구도가 있는 물건만 값이 있다.
+    pub durability: Option<u32>,
+    pub max_durability: Option<u32>,
+    pub can_unequip: bool,
+}
+
+/// 들고 있는 물건 하나의 표시 상태.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemView {
+    pub uid: u64,
+    pub item_id: String,
+    pub name: String,
+    /// 착용 슬롯. 슬롯이 없는 물건은 `null`이다.
+    pub slot: Option<ItemSlot>,
+    pub warmth: i32,
+    /// 내구도가 있는 물건만 값이 있다.
+    pub durability: Option<u32>,
+    pub max_durability: Option<u32>,
+    pub can_equip: bool,
 }
 
 /// 직전 명령으로 바뀐 항목 하나.
@@ -1063,6 +1474,23 @@ mod tests {
                 views_a.push(json(&view));
             }
             if let Ok(view) = b.perform_action(action) {
+                views_b.push(json(&view));
+            }
+        }
+        // 착용·해제도 uid까지 같은 순서로 재현된다.
+        for slot in ["hat", "coat", "underwear", "bag"] {
+            if let Ok(view) = a.unequip(slot) {
+                views_a.push(json(&view));
+            }
+            if let Ok(view) = b.unequip(slot) {
+                views_b.push(json(&view));
+            }
+        }
+        for uid in 1..=9 {
+            if let Ok(view) = a.equip(uid) {
+                views_a.push(json(&view));
+            }
+            if let Ok(view) = b.equip(uid) {
                 views_b.push(json(&view));
             }
         }
@@ -1393,5 +1821,448 @@ mod tests {
         let view = session.view();
         assert_eq!(view.turn, 1);
         assert_ne!(view.time_text, "07:00");
+    }
+
+    // ── Phase 2: 소지품과 의복 ──────────────────────────────────────────
+
+    const MINI_ZONES: &str = r#"{
+        "zones": [ { "id": "z", "name": "구역", "description": "시험용" } ]
+    }"#;
+
+    const MINI_LOCATIONS: &str = r#"{
+        "start_location": "home",
+        "emergency_destination": "home",
+        "locations": [
+            {
+                "id": "home",
+                "zone_id": "z",
+                "name": "집",
+                "description": "집",
+                "map": { "x": 0, "y": 0 },
+                "sheltered": true,
+                "connections": [ { "to": "out", "base_minutes": 5, "outdoor": true } ]
+            },
+            {
+                "id": "out",
+                "zone_id": "z",
+                "name": "바깥",
+                "description": "바깥",
+                "map": { "x": 1, "y": 0 },
+                "sheltered": false,
+                "connections": [ { "to": "home", "base_minutes": 5, "outdoor": true } ]
+            }
+        ]
+    }"#;
+
+    const MINI_ITEMS: &str = r#"{
+        "carry_limit": 2,
+        "items": [
+            { "id": "cap_a", "name": "모자 하나", "description": "", "slot": "hat", "warmth": 2 },
+            { "id": "cap_b", "name": "모자 둘", "description": "", "slot": "hat", "warmth": 7 },
+            {
+                "id": "briefs",
+                "name": "속옷",
+                "description": "",
+                "slot": "underwear",
+                "warmth": 1,
+                "max_durability": 5
+            },
+            { "id": "pack", "name": "가방", "description": "", "slot": "bag", "capacity": 3 },
+            { "id": "rope", "name": "밧줄", "description": "" }
+        ],
+        "starter": [
+            { "id": "cap_a", "equipped": true },
+            { "id": "briefs", "equipped": true },
+            { "id": "pack", "equipped": true },
+            { "id": "cap_b" }
+        ]
+    }"#;
+
+    const MINI_ACTIONS: &str = r#"{
+        "actions": [
+            {
+                "id": "find_caps",
+                "name": "모자 줍기",
+                "location_id": "home",
+                "description": "떨어진 모자를 줍는다",
+                "base_minutes": 1,
+                "base_success_chance": 100,
+                "success": {
+                    "message": "모자를 주웠다",
+                    "grant_items": [ { "id": "cap_b", "count": 3 } ]
+                },
+                "failure": { "message": "모자를 줍지 못했다" }
+            }
+        ]
+    }"#;
+
+    fn mini_session(seed: u64) -> GameSession {
+        let content = Content::from_json(MINI_ZONES, MINI_LOCATIONS, MINI_ACTIONS, MINI_ITEMS)
+            .expect("시험용 콘텐츠가 읽혀야 한다");
+        GameSession::new(content, seed)
+    }
+
+    #[test]
+    fn starter_clothes_fill_the_slots_in_order() {
+        let session = session(77);
+        let view = session.view();
+        assert_eq!(view.equipped.len(), ITEM_SLOTS.len());
+        let slots: Vec<ItemSlot> = view.equipped.iter().map(|slot| slot.slot).collect();
+        assert_eq!(slots, ITEM_SLOTS.to_vec());
+        assert_eq!(view.equipped[0].name, "모자 없음");
+        assert_eq!(view.equipped[1].name, "봄 외투");
+        assert_eq!(view.equipped[4].name, "면 속옷");
+        assert_eq!(view.equipped[4].max_durability, Some(100));
+        assert_eq!(view.equipped[4].durability, Some(100));
+        // 슬롯이 비어 있는 손도구는 코어가 문구를 준다.
+        assert_eq!(view.equipped[7].name, "손도구 없음");
+        assert!(!view.equipped[7].can_unequip);
+        // 가방은 착용 중이므로 소지 개수에 들어가지 않는다.
+        assert_eq!(view.carry_count, 1);
+        assert_eq!(view.carry_limit, 10);
+        assert_eq!(view.carried.len(), 1);
+        assert_eq!(view.carried[0].name, "털모자");
+    }
+
+    #[test]
+    fn instance_uids_come_from_a_deterministic_counter() {
+        let first = mini_session(41);
+        let second = mini_session(41);
+        let view = json(&first.view());
+        assert!(view.len() > 1);
+        assert_eq!(view, json(&second.view()));
+
+        let uids: Vec<u64> = first
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .map(|instance| instance.uid)
+            .collect();
+        assert_eq!(uids, vec![4]);
+        assert_eq!(first.player.inventory.equipped_uid(ItemSlot::Hat), Some(1));
+    }
+
+    #[test]
+    fn equip_swaps_the_slot_and_costs_one_minute() {
+        let mut session = mini_session(9);
+        let start = session.clock;
+        let uid = session
+            .player
+            .inventory
+            .carried()
+            .first()
+            .expect("착용하지 않은 모자가 있어야 한다")
+            .uid;
+
+        let view = session.equip(uid).unwrap();
+        assert_eq!(view.turn, 1);
+        assert_eq!(view.equipped[0].name, "모자 둘");
+        assert_eq!(view.equipped[0].uid, Some(uid));
+        assert_eq!(view.equipped[0].warmth, 7);
+        assert_eq!(view.carried.len(), 1);
+        assert_eq!(view.carried[0].name, "모자 하나");
+        assert!(view.log.iter().any(|entry| entry.text.contains("벗고")));
+        assert_eq!(session.clock, {
+            let mut expected = start;
+            expected.advance_minutes(EQUIP_MINUTES);
+            expected
+        });
+    }
+
+    #[test]
+    fn equip_rejects_unknown_uid_and_items_without_a_slot() {
+        let mut mini = mini_session(10);
+        assert!(matches!(mini.equip(99), Err(SessionError::UnknownItem(99))));
+
+        let uid = mini.player.inventory.add_carried("rope", 0);
+        assert!(matches!(
+            mini.equip(uid),
+            Err(SessionError::ItemHasNoSlot(_))
+        ));
+        assert_eq!(mini.turn, 0);
+    }
+
+    #[test]
+    fn unequip_moves_the_item_into_the_bag() {
+        let mut session = session(14);
+        let view = session.unequip("coat").unwrap();
+        assert_eq!(view.equipped[1].name, "외투 없음");
+        assert_eq!(view.carry_count, 2);
+        assert!(
+            view.carried
+                .iter()
+                .any(|item| item.name == "봄 외투" && item.slot == Some(ItemSlot::Coat))
+        );
+        assert_eq!(view.turn, 1);
+    }
+
+    #[test]
+    fn unequip_refuses_underwear_empty_slots_and_a_full_bag() {
+        let mut session = session(15);
+        assert!(matches!(
+            session.unequip("underwear"),
+            Err(SessionError::UnderwearCannotBeRemoved)
+        ));
+        assert!(matches!(
+            session.unequip("tool"),
+            Err(SessionError::EmptySlot(_))
+        ));
+        assert!(matches!(
+            session.unequip("gloves"),
+            Err(SessionError::UnknownSlot(_))
+        ));
+        assert_eq!(session.turn, 0);
+
+        let limit = session.player.inventory.carry_limit(&session.items);
+        for _ in 0..limit {
+            session.player.inventory.add_carried("knit_shirt", 0);
+        }
+        assert!(matches!(
+            session.unequip("coat"),
+            Err(SessionError::CarryFull { .. })
+        ));
+        assert_eq!(session.turn, 0);
+    }
+
+    #[test]
+    fn carry_limit_counts_only_carried_items_and_grows_with_the_bag() {
+        let mut session = session(16);
+        assert_eq!(session.player.inventory.carried_len(), 1);
+        assert_eq!(session.player.inventory.carry_limit(&session.items), 10);
+
+        session.unequip("bag").unwrap();
+        assert_eq!(session.player.inventory.carried_len(), 2);
+        assert_eq!(session.player.inventory.carry_limit(&session.items), 6);
+
+        let view = session.view();
+        assert_eq!(view.carry_count, 2);
+        assert_eq!(view.carry_limit, 6);
+        assert_eq!(view.equipped[8].name, "가방 없음");
+    }
+
+    #[test]
+    fn exposed_comfort_target_follows_the_formula() {
+        let mut session = session(17);
+        assert_eq!(session.comfort_target(), 50);
+
+        session.weather = Weather {
+            kind: WeatherKind::Clear,
+            base_temperature_c: 10,
+        };
+        session.location = "breakwater".to_string();
+        let warmth = session.player.inventory.warmth_sum(&session.items);
+        let ambient = i32::from(session.weather.ambient_temperature_c(session.clock.hour));
+        assert_eq!(
+            session.comfort_target(),
+            (50 + (ambient - 16) * 2 + warmth).clamp(0, 100)
+        );
+        assert_eq!(session.comfort_target(), 50);
+
+        // 0도에서도 목표치는 0..=100 안에 머문다.
+        session.weather.base_temperature_c = -20;
+        assert_eq!(session.comfort_target(), 0);
+
+        // 비가 오는데 외투가 없으면 8만큼 더 춥게 느낀다.
+        session.weather = Weather {
+            kind: WeatherKind::Rain,
+            base_temperature_c: 10,
+        };
+        let with_coat = session.comfort_target();
+        let coat_warmth = session
+            .items
+            .get("spring_coat")
+            .map_or(0, |definition| definition.warmth);
+        session.player.inventory.take_equipped(ItemSlot::Coat);
+        assert_eq!(
+            session.comfort_target(),
+            (with_coat - coat_warmth - RAIN_WITHOUT_COAT_PENALTY).clamp(0, 100)
+        );
+
+        // 처마 밑에서는 날씨와 상관없이 50이다.
+        session.location = "home".to_string();
+        assert_eq!(session.comfort_target(), 50);
+    }
+
+    #[test]
+    fn temperature_drifts_toward_the_comfort_target() {
+        let mut session = session(18);
+        session.weather = Weather {
+            kind: WeatherKind::Clear,
+            base_temperature_c: 12,
+        };
+        // 시험이 날씨 변화에 흔들리지 않도록 바뀌는 시각을 미룬다.
+        session.minutes_until_weather_change = 10_000;
+        session.location = "breakwater".to_string();
+
+        let target = session.comfort_target();
+        session.player.vitals.temperature = 30;
+        session.advance_minutes(TEMPERATURE_TICK_MINUTES);
+        assert_eq!(session.player.vitals.temperature, 31);
+
+        session.player.vitals.temperature = 90;
+        session.advance_minutes(TEMPERATURE_TICK_MINUTES);
+        assert_eq!(session.player.vitals.temperature, 89);
+        assert!(target > 30 && target < 90);
+    }
+
+    #[test]
+    fn worn_underwear_loses_durability_and_is_removed_at_zero() {
+        let mut session = session(19);
+        session
+            .player
+            .inventory
+            .equipped_mut(ItemSlot::Underwear)
+            .expect("속옷을 입고 시작해야 한다")
+            .durability = 1;
+
+        session.advance_minutes(UNDERWEAR_WEAR_MINUTES - 1);
+        assert!(
+            session
+                .player
+                .inventory
+                .equipped(ItemSlot::Underwear)
+                .is_some()
+        );
+
+        session.advance_minutes(1);
+        assert!(
+            session
+                .player
+                .inventory
+                .equipped(ItemSlot::Underwear)
+                .is_none()
+        );
+        assert!(
+            session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("해어져"))
+        );
+        // 다 닳은 속옷은 어디에도 남지 않는다.
+        assert!(!session.player.inventory.owns("cotton_underwear"));
+    }
+
+    #[test]
+    fn village_hall_supplies_underwear_only_when_none_is_owned() {
+        let mut session = session(20);
+        session
+            .player
+            .inventory
+            .equipped_mut(ItemSlot::Underwear)
+            .unwrap()
+            .durability = 1;
+        session.advance_minutes(UNDERWEAR_WEAR_MINUTES);
+        assert!(!session.player.inventory.owns("cotton_underwear"));
+
+        // 보급 전에는 아무도 주지 않는다.
+        session.travel("village_hall").unwrap();
+        assert!(session.player.inventory.owns("cotton_underwear"));
+        assert_eq!(session.player.inventory.carried_len(), 2);
+        assert!(
+            session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("기본 속옷"))
+        );
+
+        // 한 벌 더 있을 때는 다시 주지 않는다.
+        let before = session.player.inventory.carried_len();
+        session.travel("home").unwrap();
+        session.travel("village_hall").unwrap();
+        assert_eq!(session.player.inventory.carried_len(), before);
+    }
+
+    #[test]
+    fn do_laundry_success_restores_worn_underwear() {
+        let mut session = session(21);
+        session
+            .player
+            .inventory
+            .equipped_mut(ItemSlot::Underwear)
+            .unwrap()
+            .durability = 12;
+        session.location = "alley_laundry".to_string();
+        let mut definition = session
+            .actions
+            .iter()
+            .find(|definition| definition.id == "do_laundry")
+            .cloned()
+            .expect("빨래 행동이 있어야 한다");
+        assert!(definition.success.restore_worn_underwear);
+        definition.base_success_chance = 100;
+        definition.chance_modifiers = Vec::new();
+        session.actions = vec![definition];
+
+        session.perform_action("do_laundry").unwrap();
+        let durability = session
+            .player
+            .inventory
+            .equipped(ItemSlot::Underwear)
+            .unwrap()
+            .durability;
+        assert_eq!(durability, 100);
+        assert!(
+            session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("말렸다"))
+        );
+    }
+
+    #[test]
+    fn laundry_does_nothing_when_no_underwear_is_worn() {
+        let mut session = session(22);
+        session.player.inventory.take_equipped(ItemSlot::Underwear);
+        session.location = "alley_laundry".to_string();
+        let mut definition = session
+            .actions
+            .iter()
+            .find(|definition| definition.id == "do_laundry")
+            .cloned()
+            .unwrap();
+        definition.base_success_chance = 100;
+        definition.chance_modifiers = Vec::new();
+        session.actions = vec![definition];
+
+        let view = session.perform_action("do_laundry").unwrap();
+        assert!(view.equipped[4].uid.is_none());
+        assert!(
+            !session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("말렸다"))
+        );
+    }
+
+    #[test]
+    fn granted_items_respect_the_carry_limit_and_report_leftovers() {
+        let mut session = mini_session(23);
+        assert_eq!(session.player.inventory.carried_len(), 1);
+        // 한도 2(기본)+3(가방) 중 1개를 이미 들고 있다.
+        let mut definition = session
+            .actions
+            .iter()
+            .find(|definition| definition.id == "find_caps")
+            .cloned()
+            .unwrap();
+        definition.success.grant_items[0].count = 6;
+        session.actions = vec![definition];
+
+        let view = session.perform_action("find_caps").unwrap();
+        assert_eq!(view.carry_count, 5);
+        assert_eq!(
+            view.carried
+                .iter()
+                .filter(|item| item.item_id == "cap_b")
+                .count(),
+            5
+        );
+        assert!(
+            session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("두고 왔다"))
+        );
     }
 }

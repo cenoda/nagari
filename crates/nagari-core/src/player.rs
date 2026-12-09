@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::action::{HUNGER_PENALTY_THRESHOLD, LOW_HEALTH_THRESHOLD, PAIN_PENALTY_THRESHOLD};
+use crate::item::Inventory;
 
 /// 스탯 하한.
 pub const VITAL_MIN: i32 = 0;
@@ -193,6 +194,8 @@ pub struct Player {
     pub skills: BTreeMap<String, i32>,
     /// 특성 목록.
     pub traits: Vec<String>,
+    /// 들고 있는 물건과 착용한 물건.
+    pub inventory: Inventory,
 }
 
 impl Player {
@@ -209,6 +212,7 @@ impl Player {
             muscle: 30,
             skills,
             traits: vec!["islander".to_string(), "sea_legs".to_string()],
+            inventory: Inventory::default(),
         }
     }
 

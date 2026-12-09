@@ -1,0 +1,72 @@
+{
+  "carry_limit": 6,
+  "items": [
+    {
+      "id": "cotton_underwear",
+      "name": "면 속옷",
+      "description": "해지기 시작한 면 속옷. 며칠에 한 번은 빨아 입는 물건이다.",
+      "slot": "underwear",
+      "warmth": 1,
+      "max_durability": 100
+    },
+    {
+      "id": "knit_shirt",
+      "name": "긴소매 셔츠",
+      "description": "보풀이 조금 올라온 긴소매 셔츠. 봄 아침에는 이것만으로는 서늘하다.",
+      "slot": "top",
+      "warmth": 4
+    },
+    {
+      "id": "work_trousers",
+      "name": "작업 바지",
+      "description": "무릎이 조금 닳은 작업 바지. 주머니에는 늘 섬 먼지가 남아 있다.",
+      "slot": "bottom",
+      "warmth": 3
+    },
+    {
+      "id": "cotton_socks",
+      "name": "면 양말",
+      "description": "구멍이 날까 봐 아껴 신는 면 양말.",
+      "slot": "socks",
+      "warmth": 1
+    },
+    {
+      "id": "rubber_shoes",
+      "name": "고무신",
+      "description": "마당과 부두를 오가기 좋은 고무신. 물은 새지 않는다.",
+      "slot": "shoes",
+      "warmth": 1
+    },
+    {
+      "id": "spring_coat",
+      "name": "봄 외투",
+      "description": "해풍을 막아 주는 얇은 봄 외투. 안감이 조금 눅눅하다.",
+      "slot": "coat",
+      "warmth": 4
+    },
+    {
+      "id": "wool_cap",
+      "name": "털모자",
+      "description": "찬 바람이 부는 아침에 쓰는 털모자. 아직 가방 속에 들어 있다.",
+      "slot": "hat",
+      "warmth": 2
+    },
+    {
+      "id": "cloth_bag",
+      "name": "천 가방",
+      "description": "어깨에 메는 천 가방. 자주 쓰는 물건을 넣어 다닌다.",
+      "slot": "bag",
+      "capacity": 4
+    }
+  ],
+  "starter": [
+    { "id": "cotton_underwear", "equipped": true },
+    { "id": "knit_shirt", "equipped": true },
+    { "id": "work_trousers", "equipped": true },
+    { "id": "cotton_socks", "equipped": true },
+    { "id": "rubber_shoes", "equipped": true },
+    { "id": "spring_coat", "equipped": true },
+    { "id": "cloth_bag", "equipped": true },
+    { "id": "wool_cap", "equipped": false }
+  ]
+}

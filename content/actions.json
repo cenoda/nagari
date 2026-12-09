@@ -80,7 +80,8 @@
       "success": {
         "message": "찬물에 손을 담갔다 빼며 빨래를 끝냈다. 빨랫줄이 옷가지로 가득하다.",
         "stress": -4,
-        "temperature": -3
+        "temperature": -3,
+        "restore_worn_underwear": true
       },
       "failure": {
         "message": "헹구다 만 옷에서 비누 거품이 계속 올라온다. 손끝이 시리다.",
