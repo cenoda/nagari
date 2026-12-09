@@ -1,6 +1,6 @@
 # Phase 3 Tasks
 
-Status: **Implementation complete (2026-12-09).** Awaiting the decision-maker's manual check. Decisions are in `spec.md`. Do not reopen scope.
+Status: **Done (2026-12-09).** Manual check passed. Decisions are in `spec.md`. Do not reopen scope.
 
 ## Milestones
 
@@ -33,9 +33,9 @@ Status: **Implementation complete (2026-12-09).** Awaiting the decision-maker's 
 
 ### 3.4 Verification
 - [x] `cargo fmt --all`, `cargo clippy --workspace`, `cargo test --workspace`, `pnpm build`
-- [ ] `pnpm tauri dev` in the spec's click order: closed noodles at 07:16, open noodles at 08:48, a cast that does not pay cash, a sale at the auction house, a meal at home, both counters locked at 18:00 while unloading still works
+- [x] `pnpm tauri dev` in the spec's click order: closed noodles at 07:16, open noodles at 08:48, a cast that does not pay cash, a sale at the auction house, a meal at home, both counters locked at 18:00 while unloading still works
 - [x] Update the Phase status summary in `design.md` only when the milestone is actually done
-- [ ] Do not push before the decision-maker's manual check passes
+- [x] Do not push before the decision-maker's manual check passes
 
 ## Out of Scope Reminder
 
