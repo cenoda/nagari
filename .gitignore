@@ -7,6 +7,9 @@ dist-ssr
 # Tauri generated
 /src-tauri/gen/schemas
 
+# Local asset generation workspace (raw AI outputs / staging)
+/art-work/
+
 # Logs
 *.log
 

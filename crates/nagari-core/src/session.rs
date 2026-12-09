@@ -221,6 +221,8 @@ pub struct GameSession {
     underwear_tick: u32,
     /// 내구도 주기를 세고 있는 속옥 인스턴스.
     underwear_uid: Option<u64>,
+    /// 실외 길을 걷는 중인지. 걷는 동안은 출발지가 실내여도 노출로 계산한다.
+    walking_outdoors: bool,
 }
 
 impl GameSession {
@@ -271,6 +273,7 @@ impl GameSession {
             starvation_tick: STARVATION_HEALTH_TICK_MINUTES,
             underwear_tick: UNDERWEAR_WEAR_MINUTES,
             underwear_uid,
+            walking_outdoors: false,
         };
 
         let opening = format!(
@@ -552,7 +555,9 @@ impl GameSession {
         let before = self.capture_snapshot();
         self.latest_events.clear();
         self.turn += 1;
+        self.walking_outdoors = connection.outdoor;
         self.advance_minutes(minutes);
+        self.walking_outdoors = false;
         self.location = target_location_id.to_string();
         self.push_log(
             LogKind::Travel,
@@ -995,7 +1000,7 @@ impl GameSession {
 
     /// 지금 장소와 날씨·복장에 따른 체온 쾌적 목표.
     fn comfort_target(&self) -> i32 {
-        if self.world.is_sheltered(&self.location) {
+        if !self.walking_outdoors && self.world.is_sheltered(&self.location) {
             return 50;
         }
         let ambient = i32::from(self.weather.ambient_temperature_c(self.clock.hour));
@@ -2163,6 +2168,41 @@ mod tests {
         assert!(session.comfort_target() < 50);
         session.location = "home".to_string();
         assert_eq!(session.comfort_target(), 50);
+    }
+
+    #[test]
+    fn walking_an_outdoor_route_counts_as_exposed() {
+        let mut session = session(22);
+        session.weather = Weather {
+            kind: WeatherKind::Windy,
+            base_temperature_c: 5,
+        };
+        session.minutes_until_weather_change = 10_000;
+        assert_eq!(session.location, "home");
+        assert_eq!(session.comfort_target(), 50);
+
+        session.walking_outdoors = true;
+        let exposed = session.comfort_target();
+        assert!(exposed < 50);
+        session.walking_outdoors = false;
+
+        // 집(실내)에서 출발해도 걷는 60분 동안 바깥 기준으로 식는다.
+        session.player.vitals.temperature = 50;
+        let route = session
+            .world
+            .connection("home", "village_hall")
+            .expect("집과 마을회관은 이어져 있다")
+            .clone();
+        assert!(route.outdoor);
+        session.walking_outdoors = true;
+        session.advance_minutes(TEMPERATURE_TICK_MINUTES);
+        session.walking_outdoors = false;
+        assert_eq!(session.player.vitals.temperature, 49);
+
+        // 같은 60분을 집에서 보내면 그대로다.
+        session.player.vitals.temperature = 50;
+        session.advance_minutes(TEMPERATURE_TICK_MINUTES);
+        assert_eq!(session.player.vitals.temperature, 50);
     }
 
     #[test]

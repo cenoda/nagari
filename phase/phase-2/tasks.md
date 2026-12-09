@@ -1,6 +1,6 @@
 # Phase 2 Tasks
 
-Status: **Implemented (2026-12-09).** Waiting for the decision-maker's manual `pnpm tauri dev` check.
+Status: **Done (2026-12-09).** Manual check passed. Post-check changes: exposed comfort neutral 16→24°C, outdoor routes count as exposed while walking.
 
 ## Milestones
 
@@ -42,7 +42,7 @@ Status: **Implemented (2026-12-09).** Waiting for the decision-maker's manual `p
 
 ### 2.6 Verification
 - [x] `cargo fmt --all`, `cargo clippy --workspace`, `cargo test --workspace`, `pnpm build`
-- [ ] `pnpm tauri dev`: equip the cap, compare a wait at home with a wait on the breakwater, and start a second new game that is not a replay of the first
+- [x] `pnpm tauri dev`: equip the cap, compare a wait at home with a wait on the breakwater, and start a second new game that is not a replay of the first
 - [x] Update the Phase status summary in `design.md` when the milestone is actually done
 
 ## Out of Scope Reminder

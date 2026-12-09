@@ -49,6 +49,7 @@ Three decisions in this spec were confirmed by the decision-maker (2026-12-09):
      - `warmth_sum` is the sum of `warmth` on equipped clothing. Bag and tool add 0.
      - Exposed and raining, with no coat equipped: subtract 8 before the clamp.
    - Locations gain required `sheltered: bool`. Shelter is the place itself, not the action's `outdoor` flag. Set `sheltered: true` on `home`, `neighbor_house`, `shared_warehouse`, `village_hall`, `health_center`, `nonghyup_mart`, `post_office`, `police_box`, `auction_house`, `shipyard`. Set `false` on `alley_laundry`, `passenger_pier`, `fishing_dock`, `breakwater`.
+   - While walking an `outdoor: true` route, the target is computed as exposed even if the origin is sheltered (decided after the manual check). After arrival the destination's shelter applies.
    - Direct `temperature` deltas on action outcomes stay as they are and apply before the drift.
 
 5. **Action grants**
