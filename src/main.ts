@@ -9,31 +9,15 @@ import type {
   GameStatus,
   GameView,
   LogView,
-  PlayerView,
+  VitalView,
 } from "./types.ts";
 
-type VitalKey = "health" | "hunger" | "temperature" | "stress" | "pain";
-
-interface VitalRow {
-  key: VitalKey;
-  bar: HTMLElement;
-  value: HTMLElement;
-}
-
-const VITAL_DEFS: ReadonlyArray<{ key: VitalKey; label: string; hint?: string }> = [
-  { key: "health", label: "체력" },
-  { key: "hunger", label: "허기" },
-  { key: "temperature", label: "체온", hint: "0 추움 · 50 쾌적 · 100 더움" },
-  { key: "stress", label: "스트레스" },
-  { key: "pain", label: "고통" },
-];
-
-function requireElement<T extends HTMLElement>(id: string): T {
-  const element = document.getElementById(id);
+function requireElement<T extends Element>(id: string): T {
+  const element = document.querySelector<T>(`#${id}`);
   if (!element) {
     throw new Error(`#${id} 요소를 찾을 수 없다`);
   }
-  return element as T;
+  return element;
 }
 
 const app = requireElement<HTMLDivElement>("app");
@@ -41,122 +25,177 @@ const ui = {
   date: requireElement<HTMLSpanElement>("status-date"),
   time: requireElement<HTMLSpanElement>("status-time"),
   weather: requireElement<HTMLSpanElement>("status-weather"),
-  place: requireElement<HTMLSpanElement>("status-place"),
   money: requireElement<HTMLSpanElement>("status-money"),
-  turn: requireElement<HTMLSpanElement>("status-turn"),
-  flag: requireElement<HTMLSpanElement>("status-flag"),
   restart: requireElement<HTMLButtonElement>("restart-button"),
   vitals: requireElement<HTMLUListElement>("vitals"),
-  muscle: requireElement<HTMLElement>("readout-muscle"),
-  season: requireElement<HTMLElement>("readout-season"),
+  minimap: requireElement<SVGSVGElement>("minimap"),
+  banner: requireElement<HTMLParagraphElement>("status-banner"),
   sceneTitle: requireElement<HTMLHeadingElement>("scene-title"),
   sceneZone: requireElement<HTMLSpanElement>("scene-zone"),
   description: requireElement<HTMLParagraphElement>("location-description"),
   latestEvents: requireElement<HTMLUListElement>("latest-events"),
-  latestChanges: requireElement<HTMLUListElement>("latest-changes"),
-  historyDetails: requireElement<HTMLDetailsElement>("history-details"),
+  latestChanges: requireElement<HTMLParagraphElement>("latest-changes"),
+  actionsHeading: requireElement<HTMLHeadingElement>("actions-heading"),
+  actions: requireElement<HTMLOListElement>("actions"),
+  exitsHeading: requireElement<HTMLHeadingElement>("exits-heading"),
+  exits: requireElement<HTMLOListElement>("exits"),
+  choicesEmpty: requireElement<HTMLParagraphElement>("choices-empty"),
   historySummary: requireElement<HTMLElement>("history-summary"),
+  historyDetails: requireElement<HTMLDetailsElement>("history-details"),
   log: requireElement<HTMLOListElement>("log"),
-  exits: requireElement<HTMLDivElement>("exits"),
-  exitsEmpty: requireElement<HTMLParagraphElement>("exits-empty"),
-  actions: requireElement<HTMLDivElement>("actions"),
-  actionsEmpty: requireElement<HTMLParagraphElement>("actions-empty"),
   notice: requireElement<HTMLDivElement>("notice"),
 };
 
 const moneyFormatter = new Intl.NumberFormat("ko-KR");
 
 let busy = false;
+/** 숫자 키 단축키 순서대로 놓인 선택지 버튼. */
+let choiceButtons: HTMLButtonElement[] = [];
 
-function createVitalRows(container: HTMLUListElement): VitalRow[] {
-  return VITAL_DEFS.map(({ key, label, hint }) => {
-    const row = document.createElement("li");
-    row.className = "vital";
-    if (hint) {
-      row.title = hint;
-    }
-
-    const name = document.createElement("span");
-    name.className = "vital-name";
-    name.textContent = label;
-
-    const track = document.createElement("span");
-    track.className = "vital-track";
-    const bar = document.createElement("span");
-    bar.className = "vital-bar";
-    track.append(bar);
-
-    const value = document.createElement("span");
-    value.className = "vital-value";
-    value.textContent = "0";
-
-    row.append(name, track, value);
-    container.append(row);
-    return { key, bar, value };
-  });
-}
-
-const vitalRows = createVitalRows(ui.vitals);
-
-function renderVitals(player: PlayerView): void {
-  for (const row of vitalRows) {
-    const value = player[row.key];
-    row.value.textContent = String(value);
-    row.bar.style.width = `${value}%`;
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) {
+    node.textContent = text;
   }
-  ui.muscle.textContent = String(player.muscle);
+  return node;
 }
+
+// 몸 상태
+
+function renderVital(vital: VitalView): HTMLLIElement {
+  const row = element("li", `vital level-${vital.level}`);
+  row.title = `${vital.label} ${vital.value}`;
+
+  const head = element("div", "vital-head");
+  head.append(
+    element("span", "vital-label", vital.label),
+    element("span", "vital-condition", vital.condition),
+  );
+
+  // 체온은 50이 쾌적한 양방향 값이라 채움 막대 대신 위치 표시를 쓴다.
+  const track = element("div", `vital-track vital-track-${vital.kind}`);
+  const mark = element("span", vital.kind === "temperature" ? "vital-marker" : "vital-fill");
+  const position = `${Math.min(100, Math.max(0, vital.value))}%`;
+  if (vital.kind === "temperature") {
+    mark.style.left = position;
+  } else {
+    mark.style.width = position;
+  }
+  track.append(mark);
+
+  row.append(head, track);
+  return row;
+}
+
+function renderVitals(vitals: VitalView[]): void {
+  ui.vitals.replaceChildren(...vitals.map(renderVital));
+}
+
+// 미니맵: 지금 장소와 바로 갈 수 있는 곳만 그린다.
+// 이웃은 콘텐츠의 지도 좌표 방향대로 놓고, 거리는 읽기 쉽게 같은 반지름으로 맞춘다.
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const MAP_CENTER = { x: 100, y: 75 };
+const MAP_RADIUS = { x: 66, y: 54 };
+
+function svg<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string | number>,
+  text?: string,
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    node.setAttribute(name, String(value));
+  }
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
+}
+
+function renderMinimap(view: GameView): void {
+  const map = ui.minimap;
+  const lines: SVGElement[] = [];
+  const nodes: SVGElement[] = [];
+
+  const here = view.location.map;
+  for (const exit of view.exits) {
+    const angle = Math.atan2(exit.map.y - here.y, exit.map.x - here.x);
+    const x = MAP_CENTER.x + MAP_RADIUS.x * Math.cos(angle);
+    const y = MAP_CENTER.y + MAP_RADIUS.y * Math.sin(angle);
+    const above = y < MAP_CENTER.y - 10;
+
+    lines.push(
+      svg("line", { x1: MAP_CENTER.x, y1: MAP_CENTER.y, x2: x, y2: y, class: "map-edge" }),
+    );
+
+    const group = svg("g", {
+      class: exit.zoneName === view.zone.name ? "map-node" : "map-node map-node-other-zone",
+    });
+    group.append(
+      svg("title", {}, `${exit.zoneName} ${exit.name} · ${exit.estimatedMinutes}분`),
+      svg("rect", { x: x - 4, y: y - 4, width: 8, height: 8, class: "map-dot" }),
+      svg("text", { x, y: above ? y - 9 : y + 17, class: "map-label" }, exit.name),
+    );
+    group.addEventListener("click", () => {
+      void runCommand(() =>
+        invoke<GameView>("perform_travel", { targetLocationId: exit.locationId }),
+      );
+    });
+    nodes.push(group);
+  }
+
+  const current = svg("g", { class: "map-here" });
+  current.append(
+    svg("rect", { x: MAP_CENTER.x - 6, y: MAP_CENTER.y - 6, width: 12, height: 12, class: "map-dot" }),
+  );
+  const hereLabel = svg("text", { x: MAP_CENTER.x, y: MAP_CENTER.y + 20, class: "map-label" });
+  hereLabel.textContent = view.location.name;
+  current.append(hereLabel);
+
+  map.replaceChildren(...lines, ...nodes, current);
+}
+
+// 직전 결과
 
 function renderLatest(events: LogView[], changes: ChangeView[]): void {
-  const eventFragment = document.createDocumentFragment();
-  for (const entry of events) {
-    const item = document.createElement("li");
-    item.className = `latest-event log-${entry.kind}`;
-    item.textContent = entry.text;
-    eventFragment.append(item);
-  }
-  ui.latestEvents.replaceChildren(eventFragment);
+  ui.latestEvents.replaceChildren(
+    ...events.map((entry) => element("li", `latest-event log-${entry.kind}`, entry.text)),
+  );
 
-  const changeFragment = document.createDocumentFragment();
-  for (const change of changes) {
-    const chip = document.createElement("li");
-    chip.className = `change-chip change-${change.tone}`;
-
-    const label = document.createElement("span");
-    label.className = "change-label";
-    label.textContent = change.label;
-
-    const value = document.createElement("span");
-    value.className = "change-value";
-    value.textContent = change.value;
-
-    chip.append(label, value);
-    changeFragment.append(chip);
-  }
-  ui.latestChanges.replaceChildren(changeFragment);
+  const parts = changes.map((change) => {
+    const part = element("span", `change change-${change.tone}`);
+    part.append(`${change.label} `, element("b", "", change.value));
+    return part;
+  });
+  const fragment = document.createDocumentFragment();
+  parts.forEach((part, index) => {
+    if (index > 0) {
+      fragment.append(element("span", "change-sep", " · "));
+    }
+    fragment.append(part);
+  });
+  ui.latestChanges.replaceChildren(fragment);
   ui.latestChanges.hidden = changes.length === 0;
 }
 
 function renderHistory(entries: LogView[]): void {
-  ui.historySummary.textContent = `이전 기록 보기 (${entries.length}건)`;
-
-  const fragment = document.createDocumentFragment();
-  for (const entry of entries) {
-    const item = document.createElement("li");
-    item.className = `log-entry log-${entry.kind}`;
-
-    const stamp = document.createElement("span");
-    stamp.className = "log-stamp";
-    stamp.textContent = entry.timeText;
-
-    const text = document.createElement("span");
-    text.className = "log-text";
-    text.textContent = entry.text;
-
-    item.append(stamp, text);
-    fragment.append(item);
-  }
-  ui.log.replaceChildren(fragment);
+  ui.historySummary.textContent = `지난 기록 ${entries.length}건`;
+  ui.log.replaceChildren(
+    ...entries.map((entry) => {
+      const item = element("li", `log-entry log-${entry.kind}`);
+      item.append(
+        element("span", "log-stamp", entry.timeText),
+        element("span", "log-text", entry.text),
+      );
+      return item;
+    }),
+  );
   if (ui.historyDetails.open) {
     ui.log.scrollTop = ui.log.scrollHeight;
   }
@@ -168,110 +207,132 @@ ui.historyDetails.addEventListener("toggle", () => {
   }
 });
 
-function createChoiceButton(label: string, meta: string, hint: string): HTMLButtonElement {
-  const button = document.createElement("button");
+// 선택지
+
+interface Choice {
+  label: string;
+  meta: string;
+  hint: string;
+  warning?: string;
+  locked?: boolean;
+  run: () => Promise<GameView>;
+}
+
+function createChoice(choice: Choice): HTMLLIElement {
+  const index = choiceButtons.length + 1;
+  const item = document.createElement("li");
+  const button = element("button", "choice");
   button.type = "button";
-  button.className = "choice";
-  button.title = hint;
+  button.title = choice.hint;
 
-  const title = document.createElement("span");
-  title.className = "choice-label";
-  title.textContent = label;
-
-  const detail = document.createElement("span");
-  detail.className = "choice-meta";
-  detail.textContent = meta;
-
-  button.append(title, detail);
-  return button;
-}
-
-function renderExits(exits: ExitView[]): void {
-  const fragment = document.createDocumentFragment();
-  for (const exit of exits) {
-    const button = createChoiceButton(
-      exit.name,
-      `${exit.zoneName} · ${exit.estimatedMinutes}분`,
-      exit.estimatedMinutes === exit.baseMinutes
-        ? `${exit.zoneName} ${exit.name}으로 이동한다.`
-        : `${exit.zoneName} ${exit.name}으로 이동한다. (기본 ${exit.baseMinutes}분, 지금 조건 ${exit.estimatedMinutes}분)`,
-    );
-    button.addEventListener("click", () => {
-      void runCommand(() =>
-        invoke<GameView>("perform_travel", { targetLocationId: exit.locationId }),
-      );
-    });
-    fragment.append(button);
+  const key = element("span", "choice-key", index <= 9 ? String(index) : "");
+  const label = element("span", "choice-label", choice.label);
+  const meta = element("span", "choice-meta", choice.meta);
+  if (choice.warning) {
+    meta.append(element("span", "choice-warning", choice.warning));
   }
-  ui.exits.replaceChildren(fragment);
-  ui.exitsEmpty.hidden = exits.length > 0;
+  button.append(key, label, meta);
+
+  if (choice.locked) {
+    button.dataset["locked"] = "true";
+    button.disabled = true;
+  }
+  button.addEventListener("click", () => {
+    void runCommand(choice.run);
+  });
+
+  choiceButtons.push(button);
+  item.append(button);
+  return item;
 }
 
-function formatActionMeta(action: ActionView): string {
-  const parts = [`${action.estimatedMinutes}분`, `성공 ${action.successChance}%`];
+function actionChoice(action: ActionView): Choice {
+  const meta = [`${action.estimatedMinutes}분`, `성공 ${action.successChance}%`];
   if (action.costKrw > 0) {
-    const costLabel = `${moneyFormatter.format(action.costKrw)}원`;
-    parts.push(action.canAfford ? costLabel : `${costLabel} (부족)`);
+    meta.push(`${moneyFormatter.format(action.costKrw)}원`);
   }
-  return parts.join(" · ");
+  return {
+    label: action.name,
+    meta: meta.join(" · "),
+    hint: action.description,
+    warning: action.canAfford ? undefined : "돈이 모자란다",
+    locked: !action.canAfford,
+    run: () => invoke<GameView>("perform_action", { actionId: action.id }),
+  };
 }
 
-function renderActions(actions: ActionView[], status: GameStatus): void {
-  const fragment = document.createDocumentFragment();
-  for (const action of actions) {
-    const hint =
-      action.costKrw > 0 && !action.canAfford
-        ? `${action.description} (소지금 ${moneyFormatter.format(action.costKrw)}원이 필요하다.)`
-        : action.description;
-    const button = createChoiceButton(action.name, formatActionMeta(action), hint);
-    if (!action.canAfford) {
-      button.dataset["locked"] = "true";
-      button.disabled = true;
-    }
-    button.addEventListener("click", () => {
-      void runCommand(() => invoke<GameView>("perform_action", { actionId: action.id }));
-    });
-    fragment.append(button);
+function exitChoice(exit: ExitView, currentZone: string): Choice {
+  const slower = exit.estimatedMinutes > exit.baseMinutes;
+  const meta = [`${exit.estimatedMinutes}분`];
+  if (exit.zoneName !== currentZone) {
+    meta.unshift(exit.zoneName);
   }
+  return {
+    label: exit.name,
+    meta: meta.join(" · "),
+    hint: slower
+      ? `평소 ${exit.baseMinutes}분 걸리는 길이 지금은 ${exit.estimatedMinutes}분 걸린다.`
+      : `${exit.zoneName} ${exit.name}`,
+    warning: slower ? `평소 ${exit.baseMinutes}분` : undefined,
+    run: () => invoke<GameView>("perform_travel", { targetLocationId: exit.locationId }),
+  };
+}
 
-  if (status === "hospitalized") {
-    const button = createChoiceButton(
-      "퇴원하기",
-      "턴을 쓰지 않는다",
-      "보건소에서 나가 회복한 몸으로 돌아간다.",
+function renderChoices(view: GameView): void {
+  choiceButtons = [];
+
+  const actionItems = view.actions.map((action) => createChoice(actionChoice(action)));
+  if (view.status === "hospitalized") {
+    actionItems.push(
+      createChoice({
+        label: "퇴원하기",
+        meta: "시간이 들지 않는다",
+        hint: "보건소에서 나가 다시 움직일 수 있게 된다.",
+        run: () => invoke<GameView>("leave_hospital"),
+      }),
     );
-    button.addEventListener("click", () => {
-      void runCommand(() => invoke<GameView>("leave_hospital"));
-    });
-    fragment.append(button);
   }
+  const exitItems = view.exits.map((exit) => createChoice(exitChoice(exit, view.zone.name)));
 
-  ui.actions.replaceChildren(fragment);
-  ui.actionsEmpty.hidden = fragment.childElementCount > 0;
-  ui.actionsEmpty.textContent =
-    status === "deceased" ? "더 이상 할 수 있는 일이 없다." : "이 장소에서 할 수 있는 일이 없다.";
+  ui.actions.replaceChildren(...actionItems);
+  ui.exits.replaceChildren(...exitItems);
+  ui.actionsHeading.hidden = actionItems.length === 0;
+  ui.exitsHeading.hidden = exitItems.length === 0;
+
+  const empty = actionItems.length + exitItems.length === 0;
+  ui.choicesEmpty.hidden = !empty;
+  ui.choicesEmpty.textContent =
+    view.status === "deceased" ? "더 이상 할 수 있는 일이 없다." : "지금은 할 수 있는 일이 없다.";
+}
+
+// 상단·전체
+
+function renderStatus(status: GameStatus, label: string): void {
+  ui.banner.hidden = status === "alive";
+  ui.banner.dataset["state"] = status;
+  ui.banner.textContent = status === "deceased" ? `${label}. 이야기는 여기서 끝났다.` : label;
 }
 
 function render(view: GameView): void {
-  ui.date.textContent = view.dateText;
   ui.time.textContent = view.timeText;
-  ui.weather.textContent = `${view.weather.label} · ${view.weather.temperatureC}°C`;
-  ui.place.textContent = `${view.zone.name} · ${view.location.name}`;
+  ui.date.textContent = `${view.dateText} · ${view.seasonLabel}`;
+  ui.weather.textContent = `${view.weather.label} ${view.weather.temperatureC}°C`;
+  ui.weather.dataset["kind"] = view.weather.kind;
   ui.money.textContent = `${moneyFormatter.format(view.player.moneyKrw)}원`;
-  ui.turn.textContent = `${view.turn}턴`;
-  ui.flag.textContent = view.statusLabel;
-  ui.flag.dataset["state"] = view.status;
-  ui.season.textContent = view.seasonLabel;
-  ui.sceneTitle.textContent = view.location.name;
+
   ui.sceneZone.textContent = view.zone.name;
+  ui.sceneTitle.textContent = view.location.name;
   ui.description.textContent = view.location.description;
 
-  renderVitals(view.player);
+  renderStatus(view.status, view.statusLabel);
+  renderVitals(view.player.vitals);
+  renderMinimap(view);
   renderLatest(view.latestEvents, view.latestChanges);
+  renderChoices(view);
   renderHistory(view.log);
-  renderExits(view.exits);
-  renderActions(view.actions, view.status);
 }
+
+// 명령 실행
 
 function describeError(error: unknown): string {
   if (typeof error === "string") {
@@ -297,10 +358,7 @@ function setBusy(value: boolean): void {
   busy = value;
   app.classList.toggle("is-busy", value);
   ui.restart.disabled = value;
-  const buttons = document.querySelectorAll<HTMLButtonElement>(
-    "#exits button, #actions button",
-  );
-  for (const button of buttons) {
+  for (const button of choiceButtons) {
     button.disabled = value || button.dataset["locked"] === "true";
   }
 }
@@ -320,14 +378,46 @@ async function runCommand(command: () => Promise<GameView>): Promise<void> {
   }
 }
 
+// 실수로 누르지 않도록 두 번 눌러야 새 게임을 시작한다.
+let restartTimer: number | undefined;
+
+function resetRestartButton(): void {
+  window.clearTimeout(restartTimer);
+  restartTimer = undefined;
+  ui.restart.textContent = "새 게임";
+  ui.restart.dataset["armed"] = "false";
+}
+
 ui.restart.addEventListener("click", () => {
+  if (ui.restart.dataset["armed"] !== "true") {
+    ui.restart.textContent = "한 번 더 누르면 처음부터";
+    ui.restart.dataset["armed"] = "true";
+    restartTimer = window.setTimeout(resetRestartButton, 3000);
+    return;
+  }
+  resetRestartButton();
   void runCommand(() => invoke<GameView>("new_game", { seed: null }));
+});
+
+// 숫자 키 1~9로 선택지를 고른다.
+document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) {
+    return;
+  }
+  const index = Number.parseInt(event.key, 10);
+  if (Number.isNaN(index) || index < 1 || index > 9) {
+    return;
+  }
+  const button = choiceButtons[index - 1];
+  if (button && !button.disabled) {
+    event.preventDefault();
+    button.click();
+  }
 });
 
 async function boot(): Promise<void> {
   try {
-    const view = await invoke<GameView>("get_state");
-    render(view);
+    render(await invoke<GameView>("get_state"));
   } catch (error) {
     showNotice(
       `Tauri 셸과 연결하지 못했다. \`pnpm tauri dev\`로 실행해야 한다. (${describeError(error)})`,

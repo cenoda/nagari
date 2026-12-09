@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::action::{HUNGER_PENALTY_THRESHOLD, LOW_HEALTH_THRESHOLD, PAIN_PENALTY_THRESHOLD};
+
 /// 스탯 하한.
 pub const VITAL_MIN: i32 = 0;
 /// 스탯 상한.
@@ -23,7 +25,8 @@ pub struct Vitals {
 }
 
 /// 주요 스탯 종류.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VitalKind {
     Health,
     Hunger,
@@ -32,7 +35,106 @@ pub enum VitalKind {
     Pain,
 }
 
+/// 화면 표시 순서.
+pub const VITAL_KINDS: [VitalKind; 5] = [
+    VitalKind::Health,
+    VitalKind::Hunger,
+    VitalKind::Temperature,
+    VitalKind::Stress,
+    VitalKind::Pain,
+];
+
+/// 스탯 상태의 심각도.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VitalLevel {
+    /// 신경 쓸 필요 없음.
+    Fine,
+    /// 곧 불이익이 생길 수 있음.
+    Caution,
+    /// 이미 불이익이 생기고 있음.
+    Danger,
+}
+
 impl VitalKind {
+    /// 화면 표시 이름.
+    pub const fn label(self) -> &'static str {
+        match self {
+            VitalKind::Health => "체력",
+            VitalKind::Hunger => "허기",
+            VitalKind::Temperature => "체온",
+            VitalKind::Stress => "스트레스",
+            VitalKind::Pain => "고통",
+        }
+    }
+
+    /// 값에 따른 상태 문구와 심각도.
+    ///
+    /// `Danger` 경계는 소요 시간 보정·굶주림 등 실제 불이익이 시작되는 값과 맞춘다.
+    pub const fn condition(self, value: i32) -> (&'static str, VitalLevel) {
+        use VitalLevel::{Caution, Danger, Fine};
+        let v = value;
+        match self {
+            VitalKind::Health => {
+                if v <= LOW_HEALTH_THRESHOLD {
+                    ("탈진", Danger)
+                } else if v <= 50 {
+                    ("지침", Caution)
+                } else if v < 80 {
+                    ("조금 지침", Fine)
+                } else {
+                    ("좋음", Fine)
+                }
+            }
+            VitalKind::Hunger => {
+                if v >= HUNGER_PENALTY_THRESHOLD {
+                    ("굶주림", Danger)
+                } else if v >= 50 {
+                    ("배고픔", Caution)
+                } else if v >= 25 {
+                    ("보통", Fine)
+                } else {
+                    ("배부름", Fine)
+                }
+            }
+            VitalKind::Temperature => {
+                if v < 20 {
+                    ("몹시 추움", Danger)
+                } else if v < 40 {
+                    ("추움", Caution)
+                } else if v <= 60 {
+                    ("정상", Fine)
+                } else if v <= 80 {
+                    ("더움", Caution)
+                } else {
+                    ("몹시 더움", Danger)
+                }
+            }
+            VitalKind::Stress => {
+                if v >= 80 {
+                    ("한계", Danger)
+                } else if v >= 60 {
+                    ("높음", Caution)
+                } else if v >= 30 {
+                    ("보통", Fine)
+                } else {
+                    ("낮음", Fine)
+                }
+            }
+            VitalKind::Pain => {
+                if v >= PAIN_PENALTY_THRESHOLD {
+                    ("극심", Danger)
+                } else if v >= 30 {
+                    ("꽤 아픔", Caution)
+                } else if v > 0 {
+                    ("약간", Fine)
+                } else {
+                    ("없음", Fine)
+                }
+            }
+        }
+    }
+
     /// 데이터의 스탯 키를 해석한다. 예: `health`
     pub fn parse(key: &str) -> Option<Self> {
         match key {
@@ -164,5 +266,46 @@ mod tests {
         assert_eq!(VitalKind::parse("pain"), Some(VitalKind::Pain));
         assert_eq!(VitalKind::parse("money"), None);
         assert_eq!(Vitals::starter().get(VitalKind::Hunger), 20);
+    }
+
+    #[test]
+    fn danger_conditions_match_penalty_thresholds() {
+        use crate::action::{
+            HUNGER_PENALTY_THRESHOLD, LOW_HEALTH_THRESHOLD, PAIN_PENALTY_THRESHOLD,
+        };
+        let level = |kind: VitalKind, value: i32| kind.condition(value).1;
+        assert_eq!(
+            level(VitalKind::Health, LOW_HEALTH_THRESHOLD),
+            VitalLevel::Danger
+        );
+        assert_eq!(
+            level(VitalKind::Health, LOW_HEALTH_THRESHOLD + 1),
+            VitalLevel::Caution
+        );
+        assert_eq!(
+            level(VitalKind::Hunger, HUNGER_PENALTY_THRESHOLD),
+            VitalLevel::Danger
+        );
+        assert_eq!(
+            level(VitalKind::Hunger, HUNGER_PENALTY_THRESHOLD - 1),
+            VitalLevel::Caution
+        );
+        assert_eq!(
+            level(VitalKind::Pain, PAIN_PENALTY_THRESHOLD),
+            VitalLevel::Danger
+        );
+        assert_eq!(
+            level(VitalKind::Pain, PAIN_PENALTY_THRESHOLD - 1),
+            VitalLevel::Caution
+        );
+    }
+
+    #[test]
+    fn temperature_condition_is_symmetric_around_comfort() {
+        assert_eq!(VitalKind::Temperature.condition(50).1, VitalLevel::Fine);
+        assert_eq!(VitalKind::Temperature.condition(30).1, VitalLevel::Caution);
+        assert_eq!(VitalKind::Temperature.condition(70).1, VitalLevel::Caution);
+        assert_eq!(VitalKind::Temperature.condition(10).1, VitalLevel::Danger);
+        assert_eq!(VitalKind::Temperature.condition(90).1, VitalLevel::Danger);
     }
 }

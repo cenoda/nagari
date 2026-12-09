@@ -7,11 +7,11 @@ use serde::Serialize;
 
 use crate::action::{self, ActionDef, ActionOutcome};
 use crate::content::Content;
-use crate::player::Player;
+use crate::player::{Player, VITAL_KINDS, VitalKind, VitalLevel};
 use crate::rng::CoreRng;
 use crate::time::GameDateTime;
 use crate::weather::{WEATHER_INTERVAL_MINUTES, Weather, WeatherKind};
-use crate::world::World;
+use crate::world::{MapPosition, World};
 
 /// 시드를 지정하지 않았을 때 쓰는 기본 시드.
 pub const DEFAULT_SEED: u64 = 0x4E41_4741_5249_0001;
@@ -254,11 +254,13 @@ impl GameSession {
                 id: def.id.clone(),
                 name: def.name.clone(),
                 description: def.description.clone(),
+                map: def.map,
             })
             .unwrap_or_else(|| LocationView {
                 id: self.location.clone(),
                 name: self.location.clone(),
                 description: String::new(),
+                map: MapPosition { x: 0, y: 0 },
             });
 
         let can_act = self.status == GameStatus::Alive;
@@ -273,6 +275,7 @@ impl GameSession {
                         .world
                         .zone(&target.zone_id)
                         .map_or_else(String::new, |zone| zone.name.clone()),
+                    map: target.map,
                     base_minutes: connection.base_minutes,
                     estimated_minutes: action::modified_minutes(
                         connection.base_minutes,
@@ -328,11 +331,20 @@ impl GameSession {
             location,
             player: PlayerView {
                 money_krw: self.player.money_krw,
-                health: self.player.vitals.health,
-                hunger: self.player.vitals.hunger,
-                temperature: self.player.vitals.temperature,
-                stress: self.player.vitals.stress,
-                pain: self.player.vitals.pain,
+                vitals: VITAL_KINDS
+                    .iter()
+                    .map(|&kind| {
+                        let value = self.player.vitals.get(kind);
+                        let (condition, level) = kind.condition(value);
+                        VitalView {
+                            kind,
+                            label: kind.label().to_string(),
+                            value,
+                            condition: condition.to_string(),
+                            level,
+                        }
+                    })
+                    .collect(),
                 muscle: self.player.muscle,
                 skills: self.player.skills.clone(),
                 traits: self.player.traits.clone(),
@@ -870,6 +882,7 @@ pub struct LocationView {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub map: MapPosition,
 }
 
 /// 플레이어 표시.
@@ -877,14 +890,23 @@ pub struct LocationView {
 #[serde(rename_all = "camelCase")]
 pub struct PlayerView {
     pub money_krw: i64,
-    pub health: i32,
-    pub hunger: i32,
-    pub temperature: i32,
-    pub stress: i32,
-    pub pain: i32,
+    /// 주요 스탯. `VITAL_KINDS` 순서.
+    pub vitals: Vec<VitalView>,
     pub muscle: i32,
     pub skills: BTreeMap<String, i32>,
     pub traits: Vec<String>,
+}
+
+/// 주요 스탯 하나와 그 해석.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VitalView {
+    pub kind: VitalKind,
+    pub label: String,
+    pub value: i32,
+    /// 지금 몸 상태를 한마디로 표현한 문구. 예: `배고픔`
+    pub condition: String,
+    pub level: VitalLevel,
 }
 
 /// 이동 선택지.
@@ -894,6 +916,7 @@ pub struct ExitView {
     pub location_id: String,
     pub name: String,
     pub zone_name: String,
+    pub map: MapPosition,
     pub base_minutes: u32,
     pub estimated_minutes: u32,
     pub outdoor: bool,

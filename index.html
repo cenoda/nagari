@@ -9,99 +9,52 @@
   </head>
   <body>
     <div id="app">
-      <header id="status-bar">
-        <div class="status-cell">
-          <span class="status-label">날짜</span>
-          <span id="status-date" class="status-value">—</span>
+      <header id="topbar">
+        <div class="clock">
+          <span id="status-time" class="clock-time">—</span>
+          <span id="status-date" class="clock-date">—</span>
         </div>
-        <div class="status-cell">
-          <span class="status-label">시각</span>
-          <span id="status-time" class="status-value">—</span>
-        </div>
-        <div class="status-cell">
-          <span class="status-label">날씨</span>
-          <span id="status-weather" class="status-value">—</span>
-        </div>
-        <div class="status-cell status-cell-wide">
-          <span class="status-label">장소</span>
-          <span id="status-place" class="status-value">—</span>
-        </div>
-        <div class="status-cell">
-          <span class="status-label">소지금</span>
-          <span id="status-money" class="status-value">—</span>
-        </div>
-        <div class="status-cell">
-          <span class="status-label">턴</span>
-          <span id="status-turn" class="status-value">—</span>
-        </div>
-        <div class="status-cell status-cell-end">
-          <span id="status-flag" class="status-flag">—</span>
-          <button id="restart-button" type="button" class="ghost-button">새 게임</button>
-        </div>
+        <span id="status-weather" class="weather">—</span>
+        <span id="status-money" class="money">—</span>
       </header>
 
       <div id="layout">
-        <aside id="sidebar">
-          <section class="panel">
-            <h2 class="panel-title">캐릭터</h2>
-            <div class="placeholder-frame">
-              <span>도트 캐릭터</span>
-            </div>
-          </section>
-
-          <section class="panel">
-            <h2 class="panel-title">상태</h2>
-            <ul id="vitals" class="vitals"></ul>
-            <dl class="readouts">
-              <div class="readout">
-                <dt>근육량</dt>
-                <dd id="readout-muscle">—</dd>
-              </div>
-              <div class="readout">
-                <dt>계절</dt>
-                <dd id="readout-season">—</dd>
-              </div>
-            </dl>
-          </section>
-
-          <section class="panel">
-            <h2 class="panel-title">미니맵</h2>
-            <div class="placeholder-frame placeholder-frame-map">
-              <span>구역 · 장소</span>
-            </div>
-          </section>
+        <aside id="body-panel" aria-label="캐릭터와 주변">
+          <figure class="portrait">
+            <div class="portrait-canvas" aria-hidden="true"></div>
+            <figcaption class="portrait-caption">캐릭터 도트 자리</figcaption>
+          </figure>
+          <ul id="vitals" class="vitals"></ul>
+          <svg id="minimap" class="minimap" viewBox="0 0 200 150" role="img" aria-label="미니맵"></svg>
+          <button id="restart-button" type="button" class="text-button">새 게임</button>
         </aside>
 
-        <main id="main-area">
-          <section class="panel scene-panel">
-            <div class="scene-header">
-              <h2 id="scene-title" class="scene-title">—</h2>
-              <span id="scene-zone" class="scene-zone">—</span>
-            </div>
-            <p id="location-description" class="location-description"></p>
+        <main id="story">
+          <p id="status-banner" class="status-banner" hidden></p>
 
-            <div class="latest-block" aria-live="polite">
-              <ul id="latest-events" class="latest-events"></ul>
-              <ul id="latest-changes" class="change-list" hidden></ul>
-            </div>
+          <header class="place">
+            <span id="scene-zone" class="place-zone">—</span>
+            <h1 id="scene-title" class="place-name">—</h1>
+            <p id="location-description" class="place-description"></p>
+          </header>
 
-            <details id="history-details" class="history-details">
-              <summary id="history-summary" class="history-summary">이전 기록 보기</summary>
-              <ol id="log" class="log"></ol>
-            </details>
+          <section class="latest" aria-live="polite">
+            <ul id="latest-events" class="latest-events"></ul>
+            <p id="latest-changes" class="latest-changes" hidden></p>
           </section>
 
-          <section class="panel">
-            <h2 class="panel-title">이동</h2>
-            <p id="exits-empty" class="empty-note" hidden>지금 갈 수 있는 곳이 없다.</p>
-            <div id="exits" class="choice-grid"></div>
+          <section class="choices">
+            <h2 id="actions-heading" class="choices-heading">할 일</h2>
+            <ol id="actions" class="choice-list"></ol>
+            <h2 id="exits-heading" class="choices-heading">갈 곳</h2>
+            <ol id="exits" class="choice-list"></ol>
+            <p id="choices-empty" class="empty-note" hidden></p>
           </section>
 
-          <section class="panel">
-            <h2 class="panel-title">행동</h2>
-            <p id="actions-empty" class="empty-note" hidden>이 장소에서 할 수 있는 일이 없다.</p>
-            <div id="actions" class="choice-grid"></div>
-          </section>
+          <details id="history-details" class="history">
+            <summary id="history-summary">지난 기록</summary>
+            <ol id="log" class="log"></ol>
+          </details>
         </main>
       </div>
 

@@ -202,6 +202,7 @@ mod tests {
                 "zone_id": "village",
                 "name": "집",
                 "description": "작은 집",
+                "map": { "x": 0, "y": 0 },
                 "connections": [
                     { "to": "hall", "base_minutes": 4, "outdoor": true }
                 ]
@@ -211,6 +212,7 @@ mod tests {
                 "zone_id": "village",
                 "name": "회관",
                 "description": "마을 회관",
+                "map": { "x": 0, "y": 2 },
                 "connections": [
                     { "to": "home", "base_minutes": 4, "outdoor": true }
                 ]

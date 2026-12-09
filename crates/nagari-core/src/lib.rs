@@ -14,11 +14,11 @@ pub mod world;
 
 pub use action::{ActionDef, ActionOutcome, ChanceModifier};
 pub use content::{Content, ContentError};
-pub use player::{Player, Vitals};
+pub use player::{Player, VitalKind, VitalLevel, Vitals};
 pub use session::{
     ActionView, ChangeTone, ChangeView, DEFAULT_SEED, ExitView, GameSession, GameStatus, GameView,
-    SessionError,
+    SessionError, VitalView,
 };
 pub use time::{GameDateTime, Season};
 pub use weather::{Weather, WeatherKind};
-pub use world::World;
+pub use world::{MapPosition, World};

@@ -1,6 +1,6 @@
 # Phase 1 Tasks & Handoff Log
 
-Status: **Completed & Reviewed (Milestones 1.1–1.5 verified; UI polish deferred to next session)**
+Status: **Completed (Milestones 1.1–1.5 verified; UI polish reviewed and accepted 2026-12-09)**
 
 ## Milestones
 
@@ -55,3 +55,7 @@ Status: **Completed & Reviewed (Milestones 1.1–1.5 verified; UI polish deferre
 - 2026-12-09 (UX update): Added `latestEvents` and `latestChanges` (`ChangeView` / `ChangeTone`) to `GameView` and reworked the main view to highlight current situation + what changed, with full history in a collapsible `<details>` block. Verified with 54 passing core tests and live `pnpm tauri dev` desktop launch. Next session will polish UI to close out Phase 1.
 - 2026-12-09: Temporary Phase-1 tunings that later phases may replace: survival chance 60%, `new_game` defaulting to the fixed `DEFAULT_SEED` (tracked in `todo.md`), free-of-charge hospital discharge, and skill/trait modifier ids validated by syntax only.
 - 2026-12-09: Deliberately untouched (out of scope): inventory/clothing, NPCs, shops/operating hours, food spoilage, save/load UI, pixel art assets, interactive minimap.
+- 2026-12-09 (UI polish): Replaced the card/pill dashboard with a reading-first layout: one-line top bar (time, date·season, weather, money), left "body" column, right story column (place → latest result → actions/exits → collapsed history). Removed turn counter, status pill, and the character/minimap placeholders (re-add when real assets exist). Core now exposes `PlayerView.vitals: VitalView[]` (`kind`, `label`, `value`, `condition`, `level`) via `VitalKind::condition`; `danger` boundaries reuse the duration-penalty thresholds. Choices are keyboard-selectable with 1–9; "new game" needs a second click within 3 s. Fixed the stale "no actions" note and invalid `cursor` CSS.
+- 2026-12-09 (UI polish 2): Neutral gray palette (no cream/amber), removed the left-border quote block, hospital banner in ink. Restored the character pixel slot (empty 8×8 grid frame) and added an SVG minimap of the current location and its exits (clickable to travel, other-zone nodes dashed) in the left column; both hidden under 760px width.
+- 2026-12-09 (Minimap direction fix): Minimap placed exits by list index, so directions flipped between locations. Added required `map: { x, y }` (north-up grid) to every location in `content/locations.json`; `LocationView`/`ExitView` expose `map`, and the minimap places each exit at `atan2` of the coordinate delta. Vital condition labels switched to short noun forms (e.g. `배고픔`, `탈진`).
+- 2026-12-09 (Final review): Decision-maker accepted the UI. Known limits left for later phases: muscle is no longer shown as a standalone readout (only as a change delta); the loader does not reject two neighbors sharing the same map direction (current content min gap is 34° at `village_hall`), so check the minimap when adding locations; the character slot is an empty grid until a pixel asset exists; portrait/minimap are hidden below 760px width.

@@ -4,11 +4,11 @@
 
 ## Phase 현황
 
-- 현재 단계: `phase-1` 구현·검수 완료 (새 게임 시드 정책만 사람 확인 대기)
+- 현재 단계: `phase-1` 완료 (UI 정리 포함). 다음 단계 범위는 `todo.md`에서 결정 대기
 
 | Phase | 경로 | 상태 | 요약 |
 |---|---|---|---|
-| Phase 1 | `phase/phase-1/` | 검수 완료 | 수직 슬라이스 — 분 단위 달력·시간, 날씨, 2계층 장소 이동, 주요 스탯·소지금, 확률 판정, JSON 로더, IPC, 최소 UI 연결 |
+| Phase 1 | `phase/phase-1/` | 완료 | 수직 슬라이스 — 분 단위 달력·시간, 날씨, 2계층 장소 이동, 주요 스탯·소지금, 확률 판정, JSON 로더, IPC, UI(몸 상태 문구·방향 일치 미니맵·캐릭터 도트 칸) |
 
 ## 확정된 설계
 
@@ -76,6 +76,11 @@
 
 - 텍스트 로그와 행동 선택을 중심으로, 도트 캐릭터의 현재 상태 모습, 주요 스탯, 현재 시간, 날씨, 장소, 미니맵을 표시한다.
 - 세부 레이아웃과 시각 표현은 프로토타입을 실행해 보며 조정한다.
+- 현재 레이아웃(Phase 1 정리): 상단 한 줄(시각·날짜·날씨·소지금), 왼쪽 캐릭터·몸 상태·미니맵, 오른쪽 이야기 흐름(장소 → 직전 결과 → 할 일·갈 곳 → 접힌 지난 기록). 카드·배지 같은 장식은 쓰지 않고 정보 위계는 글자 크기·굵기·색으로만 만든다.
+- 몸 상태는 숫자 대신 코어가 정한 상태 문구(예: `배고픔`)와 심각도(`fine`/`caution`/`danger`)로 보여 준다. `danger` 경계는 실제 불이익이 시작되는 값(체력 ≤30, 허기 ≥80, 고통 ≥60)과 같다. 체온은 50이 쾌적한 양방향 값이라 막대 대신 위치 표시를 쓴다.
+- 선택지는 숫자 키 1~9로도 고를 수 있다.
+- 왼쪽 열 구성: 캐릭터 도트 칸(실제 도트가 생길 때까지 빈 격자) → 몸 상태 → 미니맵. 미니맵은 지금 장소와 바로 갈 수 있는 장소만 그린다. 이웃은 `map` 좌표 방향대로 놓되 거리는 같게 맞추고, 다른 구역 장소는 점선으로 표시하고 누르면 이동한다.
+- 색: 무채색 바탕·글자에 경고(주의 `caution`=주홍, 위험 `danger`=빨강)와 증감(초록/빨강)에만 색을 쓴다. 노랑·베이지 계열은 쓰지 않는다.
 
 ### 시스템 경계
 
@@ -91,7 +96,7 @@
 - 모듈: `time`(달력·시계), `weather`, `rng`, `player`, `world`, `action`, `content`, `session`.
 - 콘텐츠 스키마:
   - `zones.json`: `zones[]`(id, name, description).
-  - `locations.json`: `start_location`, `emergency_destination`, `locations[]`(id, zone_id, name, description, `connections[]`). 모든 연결은 양방향·동일 소요 시간·동일 `outdoor` 값이어야 하며 로더가 검사한다.
+  - `locations.json`: `start_location`, `emergency_destination`, `locations[]`(id, zone_id, name, description, `map`{x, y}, `connections[]`). `map`은 섬 전체 기준 격자 좌표로 북쪽이 위(`y`가 작을수록 북쪽)이며, 미니맵에서 이웃 장소의 방향을 정하는 데만 쓴다. 모든 연결은 양방향·동일 소요 시간·동일 `outdoor` 값이어야 하며 로더가 검사한다.
   - `actions.json`: `actions[]`(id, name, location_id, description, outdoor, `cost_krw`, base_minutes, base_success_chance, `chance_modifiers[]`, `success`/`failure` 결과 델타). 유료 행동(`cost_krw > 0`)은 소지금이 부족하면 실행할 수 없다.
 - 성공 확률 보정 출처: `skill:<id>`, `muscle`, `trait:<id>`, `stat:<주요 스탯>`(스탯−50 기준). 로더는 형식만 검사한다.
 - 판정: 기본 확률 + 보정치를 0~100으로 자른 뒤 코어 `StdRng`의 1~100 주사위와 비교한다. 같은 시드·같은 명령 순서면 결과가 완전히 같다.

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// 구역. 섬의 행정·지리 단위다.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -19,8 +19,17 @@ pub struct LocationDef {
     pub zone_id: String,
     pub name: String,
     pub description: String,
+    /// 미니맵 좌표. 북쪽이 위(`y`가 작을수록 북쪽)인 섬 전체 기준 격자다.
+    pub map: MapPosition,
     #[serde(default)]
     pub connections: Vec<ConnectionDef>,
+}
+
+/// 지도 위 위치. 장소 사이의 방향을 일관되게 보여 주는 데만 쓴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapPosition {
+    pub x: i32,
+    pub y: i32,
 }
 
 /// 장소 간 이동 연결. 양방향으로 정의되어야 한다.
@@ -224,6 +233,7 @@ mod tests {
             zone_id: zone_id.to_string(),
             name: id.to_string(),
             description: String::new(),
+            map: MapPosition { x: 0, y: 0 },
             connections,
         }
     }

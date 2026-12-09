@@ -4,6 +4,8 @@ export type WeatherKind = "clear" | "cloudy" | "rain" | "windy";
 export type LogKind = "system" | "travel" | "action" | "weather" | "danger";
 export type ChangeTone = "positive" | "negative" | "neutral";
 export type GameStatus = "alive" | "hospitalized" | "deceased";
+export type VitalKind = "health" | "hunger" | "temperature" | "stress" | "pain";
+export type VitalLevel = "fine" | "caution" | "danger";
 
 export interface WeatherView {
   kind: WeatherKind;
@@ -16,19 +18,29 @@ export interface ZoneView {
   name: string;
 }
 
+export interface MapPosition {
+  x: number;
+  y: number;
+}
+
 export interface LocationView {
   id: string;
   name: string;
   description: string;
+  map: MapPosition;
+}
+
+export interface VitalView {
+  kind: VitalKind;
+  label: string;
+  value: number;
+  condition: string;
+  level: VitalLevel;
 }
 
 export interface PlayerView {
   moneyKrw: number;
-  health: number;
-  hunger: number;
-  temperature: number;
-  stress: number;
-  pain: number;
+  vitals: VitalView[];
   muscle: number;
   skills: Record<string, number>;
   traits: string[];
@@ -38,6 +50,7 @@ export interface ExitView {
   locationId: string;
   name: string;
   zoneName: string;
+  map: MapPosition;
   baseMinutes: number;
   estimatedMinutes: number;
   outdoor: boolean;
