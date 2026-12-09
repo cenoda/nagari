@@ -202,6 +202,10 @@ impl Items {
             }
         }
 
+        if !equipped_slots.contains(&ItemSlot::Underwear) {
+            return Err("시작 소지품에 착용한 속옷이 없다".to_string());
+        }
+
         Ok(Self {
             definitions,
             starter,
@@ -386,6 +390,14 @@ impl Inventory {
             .any(|instance| instance.item_id == item_id)
     }
 
+    /// 조건에 맞는 아이템을 하나라도 착용했거나 들고 있는지.
+    pub fn owns_any(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
+        self.carried
+            .iter()
+            .chain(self.equipped.iter().flatten())
+            .any(|instance| matches(&instance.item_id))
+    }
+
     fn create(&mut self, item_id: &str, durability: u32) -> ItemInstance {
         let uid = self.next_uid;
         self.next_uid += 1;
@@ -462,6 +474,24 @@ mod tests {
             6,
         )
         .expect("검증을 통과해야 한다")
+    }
+
+    #[test]
+    fn starter_without_worn_underwear_is_rejected() {
+        let underwear = ItemDef {
+            id: "underwear".to_string(),
+            name: "속옷".to_string(),
+            description: String::new(),
+            slot: Some(ItemSlot::Underwear),
+            warmth: 1,
+            capacity: 0,
+            max_durability: 10,
+        };
+        let starter = vec![StarterItem {
+            id: "underwear".to_string(),
+            equipped: false,
+        }];
+        assert!(Items::new(vec![underwear], starter, 6).is_err());
     }
 
     #[test]

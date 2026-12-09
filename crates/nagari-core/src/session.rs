@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::action::{self, ActionDef, ActionOutcome};
 use crate::content::Content;
-use crate::item::{ITEM_SLOTS, ItemSlot, Items};
+use crate::item::{ITEM_SLOTS, ItemDef, ItemSlot, Items};
 use crate::player::{Player, VITAL_KINDS, VitalKind, VitalLevel};
 use crate::rng::CoreRng;
 use crate::time::GameDateTime;
@@ -374,7 +374,7 @@ impl GameSession {
         let carry_limit = self.player.inventory.carry_limit(&self.items);
         let equipped = ITEM_SLOTS
             .into_iter()
-            .map(|slot| self.slot_view(slot, can_act, carried_count < carry_limit))
+            .map(|slot| self.slot_view(slot, can_act))
             .collect();
         let carried = self
             .player
@@ -398,7 +398,12 @@ impl GameSession {
                     max_durability: def
                         .filter(|definition| definition.has_durability())
                         .map(|definition| definition.max_durability),
-                    can_equip: can_act && def.is_some_and(|definition| definition.slot.is_some()),
+                    can_equip: can_act
+                        && def.is_some_and(|definition| {
+                            definition
+                                .slot
+                                .is_some_and(|slot| self.carry_fits_after(slot, Some(definition)))
+                        }),
                 }
             })
             .collect();
@@ -455,7 +460,7 @@ impl GameSession {
     }
 
     /// 슬롯 한 칸의 표시 상태.
-    fn slot_view(&self, slot: ItemSlot, can_act: bool, has_room: bool) -> SlotView {
+    fn slot_view(&self, slot: ItemSlot, can_act: bool) -> SlotView {
         let Some(instance) = self.player.inventory.equipped(slot) else {
             return SlotView {
                 slot,
@@ -484,7 +489,9 @@ impl GameSession {
             max_durability: def
                 .filter(|definition| definition.has_durability())
                 .map(|definition| definition.max_durability),
-            can_unequip: can_act && slot != ItemSlot::Underwear && has_room,
+            can_unequip: can_act
+                && slot != ItemSlot::Underwear
+                && self.carry_fits_after(slot, None),
         }
     }
 
@@ -570,6 +577,11 @@ impl GameSession {
         let Some(slot) = def.slot else {
             return Err(SessionError::ItemHasNoSlot(def.name));
         };
+        if !self.carry_fits_after(slot, Some(&def)) {
+            return Err(SessionError::CarryFull {
+                limit: self.carry_limit_after(slot, Some(&def)),
+            });
+        }
         let previous_name = self
             .player
             .inventory
@@ -612,9 +624,10 @@ impl GameSession {
         let Some(instance) = self.player.inventory.equipped(slot).cloned() else {
             return Err(SessionError::EmptySlot(slot.label().to_string()));
         };
-        let limit = self.player.inventory.carry_limit(&self.items);
-        if u32::try_from(self.player.inventory.carried_len()).unwrap_or(u32::MAX) >= limit {
-            return Err(SessionError::CarryFull { limit });
+        if !self.carry_fits_after(slot, None) {
+            return Err(SessionError::CarryFull {
+                limit: self.carry_limit_after(slot, None),
+            });
         }
         let name = self
             .items
@@ -695,6 +708,30 @@ impl GameSession {
         self.check_emergency();
         self.latest_changes = self.build_changes(&before, minutes);
         Ok(self.view())
+    }
+
+    /// 슬롯을 바꾼 뒤의 소지 한도. 가방 슬롯이면 새 가방(또는 가방 없음) 기준으로 다시 센다.
+    fn carry_limit_after(&self, slot: ItemSlot, incoming: Option<&ItemDef>) -> u32 {
+        if slot != ItemSlot::Bag {
+            return self.player.inventory.carry_limit(&self.items);
+        }
+        self.items
+            .carry_limit()
+            .saturating_add(incoming.map_or(0, |def| def.capacity))
+    }
+
+    /// 슬롯에 `incoming`을 입거나(`Some`) 벗었을 때(`None`) 들고 있는 개수가 한도 안에 드는지.
+    /// 가방이 아닌 물건을 입는 일은 들고 있는 개수를 늘리지 않으므로 늘 허용한다.
+    fn carry_fits_after(&self, slot: ItemSlot, incoming: Option<&ItemDef>) -> bool {
+        let inventory = &self.player.inventory;
+        let carried = u32::try_from(inventory.carried_len()).unwrap_or(u32::MAX);
+        let occupied = u32::from(inventory.equipped(slot).is_some());
+        let count = match incoming {
+            Some(_) if slot != ItemSlot::Bag => return true,
+            Some(_) => carried.saturating_sub(1) + occupied,
+            None => carried.saturating_add(1),
+        };
+        count <= self.carry_limit_after(slot, incoming)
     }
 
     fn capture_snapshot(&self) -> TurnSnapshot {
@@ -928,7 +965,10 @@ impl GameSession {
         if self.location != HALL_SUPPLY_LOCATION || self.items.get(HALL_SUPPLY_ITEM).is_none() {
             return;
         }
-        if self.player.inventory.owns(HALL_SUPPLY_ITEM) {
+        let items = &self.items;
+        if self.player.inventory.owns_any(|item_id| {
+            items.get(item_id).and_then(|def| def.slot) == Some(ItemSlot::Underwear)
+        }) {
             return;
         }
 
@@ -1045,7 +1085,7 @@ impl GameSession {
         self.player.vitals.clamp();
     }
 
-    /// 착용한 속옥의 내구도를 줄이고, 다 닳으면 옷을 벗겨 버린다.
+    /// 착용한 속옷의 내구도를 줄이고, 다 닳으면 옷을 벗겨 버린다.
     fn tick_underwear(&mut self) {
         let Some(uid) = self.player.inventory.equipped_uid(ItemSlot::Underwear) else {
             self.underwear_uid = None;
@@ -1053,7 +1093,7 @@ impl GameSession {
             return;
         };
         if self.underwear_uid != Some(uid) {
-            // 새로 간아입은 속옷은 주기를 처음부터 센다.
+            // 새로 갈아입은 속옷은 주기를 처음부터 센다.
             self.underwear_uid = Some(uid);
             self.underwear_tick = UNDERWEAR_WEAR_MINUTES;
             return;
@@ -2039,6 +2079,23 @@ mod tests {
         assert_eq!(view.carry_count, 2);
         assert_eq!(view.carry_limit, 6);
         assert_eq!(view.equipped[8].name, "가방 없음");
+    }
+
+    #[test]
+    fn unequipping_the_bag_cannot_push_carried_items_over_the_limit() {
+        let mut session = session(17);
+        // 가방 없이 들 수 있는 6개를 이미 채운 상태
+        for _ in 0..5 {
+            session.player.inventory.add_carried("knit_shirt", 0);
+        }
+        assert_eq!(session.player.inventory.carried_len(), 6);
+        let bag = &session.view().equipped[8];
+        assert!(!bag.can_unequip);
+        assert!(matches!(
+            session.unequip("bag"),
+            Err(SessionError::CarryFull { limit: 6 })
+        ));
+        assert_eq!(session.turn, 0);
     }
 
     #[test]
