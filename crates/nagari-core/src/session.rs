@@ -329,6 +329,18 @@ impl GameSession {
                 id: String::new(),
                 name: String::new(),
             });
+        let zones = self
+            .world
+            .zones()
+            .map(|def| ZoneMapView {
+                id: def.id.clone(),
+                name: def.name.clone(),
+                description: def.description.clone(),
+                map: def.map,
+                playable: self.world.zone_is_playable(&def.id),
+                current: def.id == zone.id,
+            })
+            .collect();
         let location = self
             .world
             .location(&self.location)
@@ -452,6 +464,7 @@ impl GameSession {
                 temperature_c: self.weather.ambient_temperature_c(self.clock.hour),
             },
             zone,
+            zones,
             location,
             player: PlayerView {
                 money_krw: self.player.money_krw,
@@ -1380,6 +1393,8 @@ pub struct GameView {
     pub status_label: String,
     pub weather: WeatherView,
     pub zone: ZoneView,
+    /// 전체 지도에 그릴 모든 구역.
+    pub zones: Vec<ZoneMapView>,
     pub location: LocationView,
     pub player: PlayerView,
     pub exits: Vec<ExitView>,
@@ -1412,6 +1427,20 @@ pub struct WeatherView {
 pub struct ZoneView {
     pub id: String,
     pub name: String,
+}
+
+/// 전체 지도의 구역 하나.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneMapView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub map: MapPosition,
+    /// 갈 수 있는 장소가 있는 구역인지.
+    pub playable: bool,
+    /// 플레이어가 지금 있는 구역인지.
+    pub current: bool,
 }
 
 /// 현재 장소.
@@ -1990,10 +2019,33 @@ mod tests {
         assert_ne!(view.time_text, "07:00");
     }
 
+    #[test]
+    fn full_map_lists_every_zone_and_marks_current_and_playable() {
+        let mut session = session(23);
+        let view = session.view();
+        assert_eq!(view.zones.len(), 11);
+        let find = |view: &GameView, id: &str| {
+            view.zones
+                .iter()
+                .find(|zone| zone.id == id)
+                .cloned()
+                .expect("구역이 있어야 한다")
+        };
+        assert!(find(&view, "village").current);
+        assert_eq!(view.zones.iter().filter(|zone| zone.current).count(), 1);
+        assert_eq!(view.zones.iter().filter(|zone| zone.playable).count(), 3);
+        assert!(!find(&view, "sea").playable);
+
+        session.travel("village_hall").unwrap();
+        let view = session.view();
+        assert!(find(&view, "village_center").current);
+        assert!(!find(&view, "village").current);
+    }
+
     // ── Phase 2: 소지품과 의복 ──────────────────────────────────────────
 
     const MINI_ZONES: &str = r#"{
-        "zones": [ { "id": "z", "name": "구역", "description": "시험용" } ]
+        "zones": [ { "id": "z", "name": "구역", "description": "시험용", "map": { "x": 50, "y": 50 } } ]
     }"#;
 
     const MINI_LOCATIONS: &str = r#"{

@@ -29,6 +29,12 @@ const ui = {
   weather: requireElement<HTMLSpanElement>("status-weather"),
   money: requireElement<HTMLSpanElement>("status-money"),
   restart: requireElement<HTMLButtonElement>("restart-button"),
+  openMap: requireElement<HTMLButtonElement>("open-map-button"),
+  closeMap: requireElement<HTMLButtonElement>("close-map-button"),
+  fullmapOverlay: requireElement<HTMLDivElement>("fullmap-overlay"),
+  fullmap: requireElement<SVGSVGElement>("fullmap"),
+  fullmapCurrentZone: requireElement<HTMLSpanElement>("fullmap-current-zone"),
+  fullmapHint: requireElement<HTMLParagraphElement>("fullmap-hint"),
   vitals: requireElement<HTMLUListElement>("vitals"),
   equipment: requireElement<HTMLUListElement>("equipment"),
   minimap: requireElement<SVGSVGElement>("minimap"),
@@ -169,6 +175,106 @@ function renderMinimap(view: GameView): void {
 
   map.replaceChildren(...lines, ...nodes, current);
 }
+
+// 전체 지도: 코어가 준 모든 구역을 그린다. 좌표는 viewBox 0~100 기준이다.
+// 지도는 보기 전용이다. 이동은 미니맵과 선택지에서만 하며, 열기·닫기·구역 보기는 시간을 쓰지 않는다.
+
+const FULL_MAP_HINT = "구역 이름을 누르면 설명이 나옵니다. 이동은 미니맵이나 선택지에서 합니다.";
+let selectedZoneId: string | null = null;
+
+// 배경 그림의 원본 크기(640×400)에 맞춘 viewBox. 구역 앵커(0~100)를 이 크기로 늘려 쓴다.
+const FULL_MAP_WIDTH = 160;
+const FULL_MAP_HEIGHT = 100;
+const FULL_MAP_BACKGROUND = "/art/scenes/island_full.png";
+
+function renderFullMap(view: GameView): void {
+  const elements: SVGElement[] = [
+    svg("image", {
+      href: FULL_MAP_BACKGROUND,
+      x: 0,
+      y: 0,
+      width: FULL_MAP_WIDTH,
+      height: FULL_MAP_HEIGHT,
+      class: "fullmap-art",
+    }),
+  ];
+
+  for (const zone of view.zones) {
+    const x = (zone.map.x / 100) * FULL_MAP_WIDTH;
+    const y = (zone.map.y / 100) * FULL_MAP_HEIGHT;
+    const state = zone.playable ? "playable" : "planned";
+    const group = svg("g", {
+      class: `zone zone-${state}${zone.id === selectedZoneId ? " zone-selected" : ""}`,
+      role: "button",
+      tabindex: 0,
+      "aria-label": `${zone.name}${zone.playable ? "" : " (미개방)"}${zone.current ? " (현재 구역)" : ""}`,
+    });
+
+    if (zone.current) {
+      group.append(svg("circle", { cx: x, cy: y, r: 2.6, class: "zone-marker-ring" }));
+    }
+    group.append(
+      svg("circle", { cx: x, cy: y, r: 1.1, class: "zone-dot" }),
+      svg("text", { x, y: y - 3.4, class: "zone-label" }, zone.name),
+    );
+
+    const select = (): void => {
+      selectedZoneId = zone.id;
+      ui.fullmapHint.textContent = `${zone.name}${zone.playable ? "" : " · 미개방"} — ${zone.description}`;
+      renderFullMap(view);
+    };
+    group.addEventListener("click", select);
+    group.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        select();
+      }
+    });
+    elements.push(group);
+  }
+
+  ui.fullmap.replaceChildren(...elements);
+  ui.fullmapCurrentZone.textContent = view.zone.name;
+}
+
+function isFullMapOpen(): boolean {
+  return !ui.fullmapOverlay.hidden;
+}
+
+function openFullMap(view: GameView): void {
+  selectedZoneId = null;
+  ui.fullmapHint.textContent = FULL_MAP_HINT;
+  renderFullMap(view);
+  ui.fullmapOverlay.hidden = false;
+  ui.closeMap.focus();
+}
+
+function closeFullMap(): void {
+  ui.fullmapOverlay.hidden = true;
+  ui.openMap.focus();
+}
+
+ui.openMap.addEventListener("click", () => {
+  invoke<GameView>("get_state")
+    .then(openFullMap)
+    .catch((error: unknown) => {
+      showNotice(describeError(error));
+    });
+});
+
+ui.closeMap.addEventListener("click", closeFullMap);
+
+ui.fullmapOverlay.addEventListener("click", (event) => {
+  if (event.target === ui.fullmapOverlay) {
+    closeFullMap();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && isFullMapOpen()) {
+    closeFullMap();
+  }
+});
 
 // 착용 슬롯과 소지품
 
@@ -435,6 +541,9 @@ function render(view: GameView): void {
   renderVitals(view.player.vitals);
   renderEquipment(view.equipped);
   renderMinimap(view);
+  if (isFullMapOpen()) {
+    renderFullMap(view);
+  }
   renderInventory(view);
   renderLatest(view.latestEvents, view.latestChanges);
   renderChoices(view);
@@ -513,7 +622,8 @@ ui.restart.addEventListener("click", () => {
 
 // 숫자 키 1~9로 선택지를 고른다.
 document.addEventListener("keydown", (event) => {
-  if (event.ctrlKey || event.altKey || event.metaKey || event.repeat) {
+  // 전체 지도가 열려 있는 동안에는 숫자 키로 행동하지 않는다.
+  if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || isFullMapOpen()) {
     return;
   }
   const index = Number.parseInt(event.key, 10);

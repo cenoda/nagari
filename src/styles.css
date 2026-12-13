@@ -658,6 +658,191 @@ body {
   background-color: var(--danger);
 }
 
+/* 미니맵 아래 전체 지도 버튼 */
+
+.map-button {
+  align-self: stretch;
+  margin-top: 0.5rem;
+  padding: 0.3rem 0.75rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--ink-soft);
+  cursor: pointer;
+}
+
+.map-button:hover {
+  background-color: var(--hover);
+}
+
+/* 전체 지도 오버레이 */
+
+.fullmap-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(0, 0, 0, 0.5);
+  z-index: 100;
+}
+
+/* display: flex가 hidden 속성을 덮지 않게 한다. */
+.fullmap-overlay[hidden] {
+  display: none;
+}
+
+.fullmap-container {
+  background-color: var(--paper);
+  border: 2px solid var(--ink);
+  /* 지도 폭에 맞춘다. 긴 구역 설명은 줄을 바꾼다. */
+  width: calc(640px + 4px);
+  max-width: 96vw;
+  max-height: 96vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.fullmap-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0.45rem 0.9rem;
+  border-bottom: 1px solid var(--rule);
+  gap: 1rem;
+}
+
+.fullmap-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.fullmap-current-zone {
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.fullmap-current-zone::before {
+  content: "현재 구역: ";
+  color: var(--ink-faint);
+}
+
+.fullmap-content {
+  min-height: 0;
+  overflow: hidden;
+  background-color: #4a5d6b;
+}
+
+/* 배경 원본 640×400을 1배로 그린다. 최소 창(960×600)에서도 들어간다. */
+.fullmap {
+  display: block;
+  width: 640px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+}
+
+.fullmap-art {
+  image-rendering: pixelated;
+}
+
+/* 구역 표시: 그림 위라 테마와 관계없이 밝은 글자에 어두운 테두리를 쓴다. */
+
+.zone {
+  cursor: pointer;
+}
+
+.zone:focus {
+  outline: none;
+}
+
+.zone-label {
+  font-size: 3.3px;
+  font-weight: 700;
+  text-anchor: middle;
+  fill: #f4f4f4;
+  stroke: #151515;
+  stroke-width: 0.9px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.zone-planned .zone-label {
+  fill: #c4c4c4;
+  font-weight: 400;
+}
+
+.zone-dot {
+  fill: #f4f4f4;
+  stroke: #151515;
+  stroke-width: 0.5px;
+}
+
+.zone-planned .zone-dot {
+  fill: #151515;
+  stroke: #c4c4c4;
+  stroke-dasharray: 0.6 0.4;
+}
+
+.zone-selected .zone-label,
+.zone:focus-visible .zone-label {
+  text-decoration: underline;
+}
+
+.zone-selected .zone-dot,
+.zone:focus-visible .zone-dot {
+  r: 1.5px;
+}
+
+/* 현재 구역 마커 */
+
+.zone-marker-ring {
+  fill: none;
+  stroke: #f4f4f4;
+  stroke-width: 0.7px;
+  filter: drop-shadow(0 0 0.4px #151515);
+}
+
+.fullmap-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.9rem;
+  border-top: 1px solid var(--rule);
+  gap: 1rem;
+}
+
+.fullmap-hint {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--ink-faint);
+}
+
+.close-button {
+  padding: 0.4rem 1rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--paper);
+  background-color: var(--ink);
+  border: none;
+  cursor: pointer;
+}
+
+.close-button:hover {
+  background-color: var(--danger);
+}
+
+.close-button:focus-visible {
+  outline: 2px solid var(--sea);
+  outline-offset: 2px;
+}
+
 /* 좁은 화면: 몸 상태를 위로 */
 
 @media (max-width: 760px) {

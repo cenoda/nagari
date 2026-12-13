@@ -290,7 +290,7 @@ mod tests {
 
     const ZONES: &str = r#"{
         "zones": [
-            { "id": "village", "name": "마을", "description": "주거 구역" }
+            { "id": "village", "name": "마을", "description": "주거 구역", "map": { "x": 30, "y": 60 } }
         ]
     }"#;
 

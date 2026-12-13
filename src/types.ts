@@ -33,6 +33,15 @@ export interface MapPosition {
   y: number;
 }
 
+export interface ZoneMapView {
+  id: string;
+  name: string;
+  description: string;
+  map: MapPosition;
+  playable: boolean;
+  current: boolean;
+}
+
 export interface LocationView {
   id: string;
   name: string;
@@ -124,6 +133,7 @@ export interface GameView {
   statusLabel: string;
   weather: WeatherView;
   zone: ZoneView;
+  zones: ZoneMapView[];
   location: LocationView;
   player: PlayerView;
   exits: ExitView[];

@@ -28,7 +28,9 @@
           <h2 class="panel-heading">착용</h2>
           <ul id="equipment" class="equipment" aria-label="착용한 물건"></ul>
           <svg id="minimap" class="minimap" viewBox="0 0 200 150" role="img" aria-label="미니맵"></svg>
+          <button id="open-map-button" type="button" class="map-button" aria-label="전체 지도 열기">전체 지도</button>
           <button id="restart-button" type="button" class="text-button">새 게임</button>
+
         </aside>
 
         <main id="story">
@@ -71,6 +73,23 @@
       </div>
 
       <div id="notice" class="notice" role="alert" hidden></div>
+
+      <!-- 전체 지도 오버레이 -->
+      <div id="fullmap-overlay" class="fullmap-overlay" hidden>
+        <div class="fullmap-container">
+          <header class="fullmap-header">
+            <h2 id="fullmap-title" class="fullmap-title">전체 지도</h2>
+            <span id="fullmap-current-zone" class="fullmap-current-zone"></span>
+          </header>
+          <div class="fullmap-content">
+            <svg id="fullmap" class="fullmap" viewBox="0 0 160 100" role="group" aria-label="전체 지도"></svg>
+          </div>
+          <footer class="fullmap-footer">
+            <p id="fullmap-hint" class="fullmap-hint" aria-live="polite">구역 이름을 누르면 설명이 나옵니다. 이동은 미니맵이나 선택지에서 합니다.</p>
+            <button id="close-map-button" type="button" class="close-button" aria-label="전체 지도 닫기">닫기</button>
+          </footer>
+        </div>
+      </div>
     </div>
   </body>
 </html>

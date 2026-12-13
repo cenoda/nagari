@@ -10,7 +10,12 @@ pub struct ZoneDef {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// 전체 지도 위 라벨 앵커. 지도 너비·높이를 각각 0~100으로 본 좌표다.
+    pub map: MapPosition,
 }
+
+/// 전체 지도 좌표의 최댓값.
+pub const FULL_MAP_EXTENT: i32 = 100;
 
 /// 장소. 하나의 구역에 속한다.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -72,6 +77,13 @@ impl World {
         for zone in zones {
             if zone.id.trim().is_empty() {
                 return Err("구역 id가 비어 있다".to_string());
+            }
+            let in_range = |value: i32| (0..=FULL_MAP_EXTENT).contains(&value);
+            if !in_range(zone.map.x) || !in_range(zone.map.y) {
+                return Err(format!(
+                    "구역 '{}'의 지도 좌표가 0~{FULL_MAP_EXTENT} 범위를 벗어났다",
+                    zone.id
+                ));
             }
             let id = zone.id.clone();
             if zone_map.insert(id.clone(), zone).is_some() {
@@ -168,6 +180,13 @@ impl World {
         self.locations.get(id)
     }
 
+    /// 구역에 장소가 하나라도 있는지. 장소가 없는 구역은 아직 갈 수 없다.
+    pub fn zone_is_playable(&self, zone_id: &str) -> bool {
+        self.locations
+            .values()
+            .any(|location| location.zone_id == zone_id)
+    }
+
     /// 장소가 속한 구역.
     pub fn zone_of(&self, location_id: &str) -> Option<&ZoneDef> {
         let location = self.location(location_id)?;
@@ -232,6 +251,7 @@ mod tests {
             id: id.to_string(),
             name: id.to_string(),
             description: String::new(),
+            map: MapPosition { x: 50, y: 50 },
         }
     }
 
@@ -268,6 +288,32 @@ mod tests {
         );
         assert!(error.is_err());
         assert!(error.unwrap_err().contains("존재하지 않는 구역"));
+    }
+
+    #[test]
+    fn rejects_zone_map_position_out_of_range() {
+        let mut outside = zone("village");
+        outside.map = MapPosition { x: 101, y: 50 };
+        let error = World::new(
+            vec![outside],
+            vec![location("home", "village", vec![])],
+            "home",
+            "home",
+        );
+        assert!(error.unwrap_err().contains("지도 좌표"));
+    }
+
+    #[test]
+    fn zone_without_locations_is_not_playable() {
+        let world = World::new(
+            vec![zone("village"), zone("sea")],
+            vec![location("home", "village", vec![])],
+            "home",
+            "home",
+        )
+        .unwrap();
+        assert!(world.zone_is_playable("village"));
+        assert!(!world.zone_is_playable("sea"));
     }
 
     #[test]
