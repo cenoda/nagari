@@ -5,11 +5,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   ActionView,
   ChangeView,
+  CommandResult,
   ExitView,
   GameStatus,
   GameView,
   ItemView,
   LogView,
+  SaveSlotEntry,
+  SaveSlotId,
   SlotView,
   VitalView,
 } from "./types.ts";
@@ -28,13 +31,21 @@ const ui = {
   time: requireElement<HTMLSpanElement>("status-time"),
   weather: requireElement<HTMLSpanElement>("status-weather"),
   money: requireElement<HTMLSpanElement>("status-money"),
-  restart: requireElement<HTMLButtonElement>("restart-button"),
   openMap: requireElement<HTMLButtonElement>("open-map-button"),
   closeMap: requireElement<HTMLButtonElement>("close-map-button"),
   fullmapOverlay: requireElement<HTMLDivElement>("fullmap-overlay"),
   fullmap: requireElement<SVGSVGElement>("fullmap"),
   fullmapCurrentZone: requireElement<HTMLSpanElement>("fullmap-current-zone"),
   fullmapHint: requireElement<HTMLParagraphElement>("fullmap-hint"),
+  openSave: requireElement<HTMLButtonElement>("open-save-button"),
+  closeSave: requireElement<HTMLButtonElement>("close-save-button"),
+  saveOverlay: requireElement<HTMLDivElement>("save-overlay"),
+  saveList: requireElement<HTMLUListElement>("save-list"),
+  saveConfirm: requireElement<HTMLDivElement>("save-confirm"),
+  saveConfirmMessage: requireElement<HTMLParagraphElement>("save-confirm-message"),
+  saveConfirmOk: requireElement<HTMLButtonElement>("save-confirm-ok"),
+  saveConfirmCancel: requireElement<HTMLButtonElement>("save-confirm-cancel"),
+  newGameButton: requireElement<HTMLButtonElement>("new-game-button"),
   vitals: requireElement<HTMLUListElement>("vitals"),
   equipment: requireElement<HTMLUListElement>("equipment"),
   minimap: requireElement<SVGSVGElement>("minimap"),
@@ -60,12 +71,23 @@ const ui = {
 };
 
 const moneyFormatter = new Intl.NumberFormat("ko-KR");
+const saveTimeFormatter = new Intl.DateTimeFormat("ko-KR", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
 
 let busy = false;
 /** 숫자 키 단축키 순서대로 놓인 선택지 버튼. */
 let choiceButtons: HTMLButtonElement[] = [];
 /** 착용·해제 버튼. 숫자 키를 쓰지 않는다. */
 let inventoryButtons: HTMLButtonElement[] = [];
+/** 저장 화면 슬롯 버튼. */
+let saveButtons: HTMLButtonElement[] = [];
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -159,7 +181,7 @@ function renderMinimap(view: GameView): void {
     );
     group.addEventListener("click", () => {
       void runCommand(() =>
-        invoke<GameView>("perform_travel", { targetLocationId: exit.locationId }),
+        invoke<CommandResult>("perform_travel", { targetLocationId: exit.locationId }),
       );
     });
     nodes.push(group);
@@ -255,6 +277,9 @@ function closeFullMap(): void {
 }
 
 ui.openMap.addEventListener("click", () => {
+  if (busy) {
+    return;
+  }
   invoke<GameView>("get_state")
     .then(openFullMap)
     .catch((error: unknown) => {
@@ -270,9 +295,215 @@ ui.fullmapOverlay.addEventListener("click", (event) => {
   }
 });
 
+// 저장 화면: 전체 지도와 같은 방식의 오버레이로 열기·닫기에 시간을 쓰지 않는다.
+
+let pendingSaveConfirm: (() => Promise<void>) | null = null;
+
+function isSaveOpen(): boolean {
+  return !ui.saveOverlay.hidden;
+}
+
+function slotLabel(slot: SaveSlotId): string {
+  switch (slot) {
+    case "auto":
+      return "자동 저장";
+    case "slot1":
+      return "슬롯 1";
+    case "slot2":
+      return "슬롯 2";
+    case "slot3":
+      return "슬롯 3";
+  }
+}
+
+function statusLabel(status: GameStatus): string {
+  switch (status) {
+    case "alive":
+      return "생존";
+    case "hospitalized":
+      return "입원 중";
+    case "deceased":
+      return "사망";
+  }
+}
+
+function clearSaveConfirm(): void {
+  pendingSaveConfirm = null;
+  ui.saveConfirm.hidden = true;
+  ui.saveConfirmMessage.textContent = "";
+}
+
+function askSaveConfirm(message: string, action: () => Promise<void>): void {
+  pendingSaveConfirm = action;
+  ui.saveConfirmMessage.textContent = message;
+  ui.saveConfirm.hidden = false;
+  ui.saveConfirmCancel.focus();
+}
+
+function renderSaveList(entries: SaveSlotEntry[]): void {
+  saveButtons = [];
+  ui.saveList.replaceChildren(
+    ...entries.map((entry) => {
+      const item = element("li", "save-slot");
+      const info = element("div", "save-slot-info");
+      const head = element("div", "save-slot-head");
+      head.append(element("span", "save-slot-name", slotLabel(entry.slot)));
+
+      let detail: HTMLDivElement;
+      if (entry.state === "valid") {
+        head.append(
+          element("span", "save-slot-saved-at", saveTimeFormatter.format(entry.saved_at_ms)),
+        );
+        const { summary } = entry;
+        detail = element(
+          "div",
+          "save-slot-detail",
+          `${summary.date_text} ${summary.time_text} · ${summary.location_name} · ${summary.turn}턴 · ${statusLabel(summary.status)}`,
+        );
+      } else if (entry.state === "empty") {
+        detail = element("div", "save-slot-detail is-empty", "비어 있음");
+      } else {
+        detail = element("div", "save-slot-detail is-unreadable", `읽을 수 없음: ${entry.reason}`);
+      }
+      info.append(head, detail);
+
+      const actions = element("div", "save-slot-actions");
+      if (entry.slot !== "auto") {
+        const saveBtn = element("button", "save-action-button", "여기에 저장");
+        saveBtn.type = "button";
+        saveBtn.disabled = busy;
+        saveBtn.addEventListener("click", () => {
+          const runSave = async (): Promise<void> => {
+            if (busy) {
+              return;
+            }
+            setBusy(true);
+            try {
+              await invoke<void>("save_to_slot", { slot: entry.slot });
+              hideNotice();
+              renderSaveList(await invoke<SaveSlotEntry[]>("list_saves"));
+            } catch (error) {
+              showNotice(describeError(error));
+            } finally {
+              setBusy(false);
+            }
+          };
+          if (entry.state === "empty") {
+            clearSaveConfirm();
+            void runSave();
+          } else {
+            askSaveConfirm(
+              `${slotLabel(entry.slot)}에 덮어쓸까요? 기존 저장은 사라집니다.`,
+              runSave,
+            );
+          }
+        });
+        saveButtons.push(saveBtn);
+        actions.append(saveBtn);
+      }
+
+      const loadBtn = element("button", "save-action-button", "불러오기");
+      loadBtn.type = "button";
+      const loadLocked = entry.state !== "valid";
+      if (loadLocked) {
+        loadBtn.dataset["locked"] = "true";
+        loadBtn.disabled = true;
+      } else {
+        loadBtn.disabled = busy;
+      }
+      loadBtn.addEventListener("click", () => {
+        if (entry.state !== "valid") {
+          return;
+        }
+        askSaveConfirm(
+          `${slotLabel(entry.slot)}을(를) 불러올까요? 현재 진행(자동 저장)은 대체됩니다.`,
+          async () => {
+            const ok = await runCommand(() =>
+              invoke<CommandResult>("load_save", { slot: entry.slot }),
+            );
+            if (ok) {
+              closeSaveScreen();
+            }
+          },
+        );
+      });
+      saveButtons.push(loadBtn);
+      actions.append(loadBtn);
+
+      item.append(info, actions);
+      return item;
+    }),
+  );
+}
+
+function openSaveScreen(entries: SaveSlotEntry[]): void {
+  clearSaveConfirm();
+  renderSaveList(entries);
+  ui.saveOverlay.hidden = false;
+  ui.closeSave.focus();
+}
+
+function closeSaveScreen(): void {
+  clearSaveConfirm();
+  ui.saveOverlay.hidden = true;
+  ui.openSave.focus();
+}
+
+ui.openSave.addEventListener("click", () => {
+  if (busy) {
+    return;
+  }
+  invoke<SaveSlotEntry[]>("list_saves")
+    .then(openSaveScreen)
+    .catch((error: unknown) => {
+      showNotice(describeError(error));
+    });
+});
+
+ui.closeSave.addEventListener("click", closeSaveScreen);
+
+ui.saveOverlay.addEventListener("click", (event) => {
+  if (event.target === ui.saveOverlay) {
+    closeSaveScreen();
+  }
+});
+
+ui.saveConfirmCancel.addEventListener("click", clearSaveConfirm);
+
+ui.saveConfirmOk.addEventListener("click", () => {
+  const action = pendingSaveConfirm;
+  clearSaveConfirm();
+  if (action) {
+    void action();
+  }
+});
+
+ui.newGameButton.addEventListener("click", () => {
+  askSaveConfirm(
+    "새 게임을 시작할까요? 현재 진행(자동 저장)은 대체되고 수동 슬롯은 유지됩니다.",
+    async () => {
+      const ok = await runCommand(() => invoke<CommandResult>("new_game", { seed: null }));
+      if (ok) {
+        closeSaveScreen();
+      }
+    },
+  );
+});
+
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && isFullMapOpen()) {
+  if (event.key !== "Escape") {
+    return;
+  }
+  if (isFullMapOpen()) {
     closeFullMap();
+    return;
+  }
+  if (isSaveOpen()) {
+    if (!ui.saveConfirm.hidden) {
+      clearSaveConfirm();
+    } else {
+      closeSaveScreen();
+    }
   }
 });
 
@@ -311,7 +542,7 @@ function renderEquipment(slots: SlotView[]): void {
 function inventoryButton(
   label: string,
   hint: string,
-  run: () => Promise<GameView>,
+  run: () => Promise<CommandResult>,
 ): HTMLButtonElement {
   const button = element("button", "item-button", label);
   button.type = "button";
@@ -335,7 +566,7 @@ function carriedRow(item: ItemView): HTMLLIElement {
   if (item.canEquip) {
     row.append(
       inventoryButton("착용", `${item.name}을(를) 입는다. 1분이 걸린다.`, () =>
-        invoke<GameView>("equip_item", { uid: item.uid }),
+        invoke<CommandResult>("equip_item", { uid: item.uid }),
       ),
     );
   }
@@ -358,7 +589,7 @@ function renderInventory(view: GameView): void {
       const row = element("li", "unequip-line");
       row.append(
         inventoryButton(`${slot.slotLabel} 벗기`, `${slot.name}을(를) 벗어 가방에 넣는다. 1분이 걸린다.`, () =>
-          invoke<GameView>("unequip_item", { slot: slot.slot }),
+          invoke<CommandResult>("unequip_item", { slot: slot.slot }),
         ),
       );
       return row;
@@ -422,7 +653,7 @@ interface Choice {
   hint: string;
   warning?: string;
   locked?: boolean;
-  run: () => Promise<GameView>;
+  run: () => Promise<CommandResult>;
 }
 
 function createChoice(choice: Choice): HTMLLIElement {
@@ -470,7 +701,7 @@ function actionChoice(action: ActionView): Choice {
     hint: action.description,
     warning,
     locked: !action.open || !action.canAfford,
-    run: () => invoke<GameView>("perform_action", { actionId: action.id }),
+    run: () => invoke<CommandResult>("perform_action", { actionId: action.id }),
   };
 }
 
@@ -487,7 +718,7 @@ function exitChoice(exit: ExitView, currentZone: string): Choice {
       ? `평소 ${exit.baseMinutes}분 걸리는 길이 지금은 ${exit.estimatedMinutes}분 걸린다.`
       : `${exit.zoneName} ${exit.name}`,
     warning: slower ? `평소 ${exit.baseMinutes}분` : undefined,
-    run: () => invoke<GameView>("perform_travel", { targetLocationId: exit.locationId }),
+    run: () => invoke<CommandResult>("perform_travel", { targetLocationId: exit.locationId }),
   };
 }
 
@@ -501,7 +732,7 @@ function renderChoices(view: GameView): void {
         label: "퇴원하기",
         meta: "시간이 들지 않는다",
         hint: "보건소에서 나가 다시 움직일 수 있게 된다.",
-        run: () => invoke<GameView>("leave_hospital"),
+        run: () => invoke<CommandResult>("leave_hospital"),
       }),
     );
   }
@@ -575,55 +806,55 @@ function hideNotice(): void {
 function setBusy(value: boolean): void {
   busy = value;
   app.classList.toggle("is-busy", value);
-  ui.restart.disabled = value;
+  ui.openMap.disabled = value;
+  ui.openSave.disabled = value;
+  ui.newGameButton.disabled = value;
+  ui.saveConfirmOk.disabled = value;
+  ui.saveConfirmCancel.disabled = value;
   for (const button of choiceButtons) {
     button.disabled = value || button.dataset["locked"] === "true";
   }
   for (const button of inventoryButtons) {
     button.disabled = value;
   }
+  for (const button of saveButtons) {
+    button.disabled = value || button.dataset["locked"] === "true";
+  }
 }
 
-async function runCommand(command: () => Promise<GameView>): Promise<void> {
+async function runCommand(command: () => Promise<CommandResult>): Promise<boolean> {
   if (busy) {
-    return;
+    return false;
   }
   setBusy(true);
   try {
-    render(await command());
-    hideNotice();
+    const result = await command();
+    render(result.view);
+    if (result.autosave_error !== null) {
+      showNotice(`자동 저장에 실패했다: ${result.autosave_error}`);
+    } else {
+      hideNotice();
+    }
+    return true;
   } catch (error) {
     showNotice(describeError(error));
+    return false;
   } finally {
     setBusy(false);
   }
 }
 
-// 실수로 누르지 않도록 두 번 눌러야 새 게임을 시작한다.
-let restartTimer: number | undefined;
-
-function resetRestartButton(): void {
-  window.clearTimeout(restartTimer);
-  restartTimer = undefined;
-  ui.restart.textContent = "새 게임";
-  ui.restart.dataset["armed"] = "false";
-}
-
-ui.restart.addEventListener("click", () => {
-  if (ui.restart.dataset["armed"] !== "true") {
-    ui.restart.textContent = "한 번 더 누르면 처음부터";
-    ui.restart.dataset["armed"] = "true";
-    restartTimer = window.setTimeout(resetRestartButton, 3000);
-    return;
-  }
-  resetRestartButton();
-  void runCommand(() => invoke<GameView>("new_game", { seed: null }));
-});
-
 // 숫자 키 1~9로 선택지를 고른다.
 document.addEventListener("keydown", (event) => {
-  // 전체 지도가 열려 있는 동안에는 숫자 키로 행동하지 않는다.
-  if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || isFullMapOpen()) {
+  // 전체 지도나 저장 화면이 열려 있는 동안에는 숫자 키로 행동하지 않는다.
+  if (
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    event.repeat ||
+    isFullMapOpen() ||
+    isSaveOpen()
+  ) {
     return;
   }
   const index = Number.parseInt(event.key, 10);

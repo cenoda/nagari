@@ -1873,6 +1873,7 @@ name = "nagari"
 version = "0.1.0"
 dependencies = [
  "nagari-core",
+ "serde",
  "tauri",
  "tauri-build",
 ]

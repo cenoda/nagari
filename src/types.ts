@@ -146,3 +146,28 @@ export interface GameView {
   latestChanges: ChangeView[];
   log: LogView[];
 }
+
+export type SaveSlotId = "auto" | "slot1" | "slot2" | "slot3";
+
+export interface SaveSummary {
+  date_text: string;
+  time_text: string;
+  location_name: string;
+  status: GameStatus;
+  turn: number;
+}
+
+export type SaveSlotEntry =
+  | { slot: SaveSlotId; state: "empty" }
+  | {
+      slot: SaveSlotId;
+      state: "valid";
+      saved_at_ms: number;
+      summary: SaveSummary;
+    }
+  | { slot: SaveSlotId; state: "unreadable"; reason: string };
+
+export interface CommandResult {
+  view: GameView;
+  autosave_error: string | null;
+}

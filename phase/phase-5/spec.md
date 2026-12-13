@@ -59,7 +59,7 @@ Planning defaults (change only with the decision-maker):
      - `save_to_slot(slot)` → manual save to `slot1`–`slot3`. Allowed in every status, including dead and hospitalized. Overwrites without asking in core; the UI confirms.
      - `load_save(slot)` → restore from `auto` or `slot1`–`slot3`, then autosave. On failure the current session and every file stay as they are.
      - `new_game` keeps its seed argument and now autosaves.
-   - Launch: read all four files, pick the valid one with the largest `saved_at_ms`, and restore it. If none is valid, start a new game (and autosave it). Unreadable files are left on disk untouched.
+   - Launch: read all four files, pick the valid one with the largest `saved_at_ms`, and restore it. If none is valid, start a new game (and autosave it). Unreadable files are left on disk untouched. An `autosave.json` that cannot be restored is renamed to `autosave.unreadable-<ms>.json` first, so the next autosave does not overwrite it.
 
 4. **Save screen (frontend)**
    - A `저장` button opens a save screen, built the same way as the Full Map overlay: close button, Escape, outside click; number-key choices are ignored while it is open. Opening it spends no game time.

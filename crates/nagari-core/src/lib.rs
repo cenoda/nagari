@@ -8,6 +8,7 @@ pub mod content;
 pub mod item;
 pub mod player;
 pub mod rng;
+pub mod save;
 pub mod session;
 pub mod time;
 pub mod weather;
@@ -17,6 +18,8 @@ pub use action::{ActionDef, ActionOutcome, CatchRow, ChanceModifier, ItemCount};
 pub use content::{Content, ContentError};
 pub use item::{ITEM_SLOTS, Inventory, ItemDef, ItemInstance, ItemSlot, Items, StarterItem};
 pub use player::{Player, VitalKind, VitalLevel, Vitals};
+pub use rng::RngState;
+pub use save::{SAVE_FORMAT, SAVE_VERSION, SaveError, SaveFile, SaveState, SaveSummary};
 pub use session::{
     ActionView, ChangeTone, ChangeView, DEFAULT_SEED, ExitView, GameSession, GameStatus, GameView,
     ItemView, SessionError, SlotView, VitalView,

@@ -29,7 +29,7 @@
           <ul id="equipment" class="equipment" aria-label="착용한 물건"></ul>
           <svg id="minimap" class="minimap" viewBox="0 0 200 150" role="img" aria-label="미니맵"></svg>
           <button id="open-map-button" type="button" class="map-button" aria-label="전체 지도 열기">전체 지도</button>
-          <button id="restart-button" type="button" class="text-button">새 게임</button>
+          <button id="open-save-button" type="button" class="map-button" aria-label="저장 화면 열기">저장</button>
 
         </aside>
 
@@ -87,6 +87,29 @@
           <footer class="fullmap-footer">
             <p id="fullmap-hint" class="fullmap-hint" aria-live="polite">구역 이름을 누르면 설명이 나옵니다. 이동은 미니맵이나 선택지에서 합니다.</p>
             <button id="close-map-button" type="button" class="close-button" aria-label="전체 지도 닫기">닫기</button>
+          </footer>
+        </div>
+      </div>
+
+      <!-- 저장 / 불러오기 오버레이 -->
+      <div id="save-overlay" class="fullmap-overlay" hidden>
+        <div class="save-container" role="dialog" aria-modal="true" aria-labelledby="save-title">
+          <header class="fullmap-header">
+            <h2 id="save-title" class="fullmap-title">저장 · 불러오기</h2>
+          </header>
+          <div class="save-body">
+            <ul id="save-list" class="save-list"></ul>
+            <div id="save-confirm" class="save-confirm" hidden>
+              <p id="save-confirm-message" class="save-confirm-message"></p>
+              <div class="save-confirm-actions">
+                <button id="save-confirm-ok" type="button" class="save-action-button save-action-danger">확인</button>
+                <button id="save-confirm-cancel" type="button" class="save-action-button">취소</button>
+              </div>
+            </div>
+          </div>
+          <footer class="fullmap-footer">
+            <button id="new-game-button" type="button" class="save-action-button save-new-game">새 게임</button>
+            <button id="close-save-button" type="button" class="close-button" aria-label="저장 화면 닫기">닫기</button>
           </footer>
         </div>
       </div>

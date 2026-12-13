@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::action::{self, ActionDef, ActionOutcome};
 use crate::content::Content;
@@ -54,7 +54,7 @@ pub const SURVIVAL_CHANCE_PERCENT: i32 = 60;
 pub const HOSPITAL_RECOVERY_HEALTH: i32 = 20;
 
 /// 게임 진행 상태.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GameStatus {
     /// 정상 플레이.
@@ -183,7 +183,7 @@ impl fmt::Display for SessionError {
 impl std::error::Error for SessionError {}
 
 /// 로그 종류.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogKind {
     System,
@@ -194,7 +194,7 @@ pub enum LogKind {
 }
 
 /// 직전 변화의 시각적 성격.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeTone {
     Positive,
@@ -203,12 +203,12 @@ pub enum ChangeTone {
 }
 
 /// 세션 내부 로그 한 줄.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LogEntry {
-    turn: u32,
-    time_text: String,
-    text: String,
-    kind: LogKind,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LogEntry {
+    pub(crate) turn: u32,
+    pub(crate) time_text: String,
+    pub(crate) text: String,
+    pub(crate) kind: LogKind,
 }
 
 /// 직전 명령 전후를 비교하기 위한 스냅숏.
@@ -221,31 +221,31 @@ struct TurnSnapshot {
 
 /// 게임 세션 전체.
 pub struct GameSession {
-    world: World,
-    actions: Vec<ActionDef>,
-    items: Items,
-    player: Player,
-    clock: GameDateTime,
-    turn: u32,
-    seed: u64,
-    weather: Weather,
-    minutes_until_weather_change: u32,
-    rng: CoreRng,
-    status: GameStatus,
-    location: String,
-    log: Vec<LogEntry>,
-    latest_events: Vec<LogEntry>,
-    latest_changes: Vec<ChangeView>,
-    hunger_tick: u32,
-    stress_tick: u32,
-    pain_tick: u32,
-    temperature_tick: u32,
-    starvation_tick: u32,
-    underwear_tick: u32,
+    pub(crate) world: World,
+    pub(crate) actions: Vec<ActionDef>,
+    pub(crate) items: Items,
+    pub(crate) player: Player,
+    pub(crate) clock: GameDateTime,
+    pub(crate) turn: u32,
+    pub(crate) seed: u64,
+    pub(crate) weather: Weather,
+    pub(crate) minutes_until_weather_change: u32,
+    pub(crate) rng: CoreRng,
+    pub(crate) status: GameStatus,
+    pub(crate) location: String,
+    pub(crate) log: Vec<LogEntry>,
+    pub(crate) latest_events: Vec<LogEntry>,
+    pub(crate) latest_changes: Vec<ChangeView>,
+    pub(crate) hunger_tick: u32,
+    pub(crate) stress_tick: u32,
+    pub(crate) pain_tick: u32,
+    pub(crate) temperature_tick: u32,
+    pub(crate) starvation_tick: u32,
+    pub(crate) underwear_tick: u32,
     /// 내구도 주기를 세고 있는 속옥 인스턴스.
-    underwear_uid: Option<u64>,
+    pub(crate) underwear_uid: Option<u64>,
     /// 실외 길을 걷는 중인지. 걷는 동안은 출발지가 실내여도 노출로 계산한다.
-    walking_outdoors: bool,
+    pub(crate) walking_outdoors: bool,
 }
 
 impl GameSession {
@@ -983,7 +983,7 @@ impl GameSession {
         changes
     }
 
-    fn location_name(&self, location_id: &str) -> String {
+    pub(crate) fn location_name(&self, location_id: &str) -> String {
         self.world
             .location(location_id)
             .map_or_else(|| location_id.to_string(), |def| def.name.clone())
@@ -1542,7 +1542,7 @@ pub struct ItemView {
 }
 
 /// 직전 명령으로 바뀐 항목 하나.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeView {
     pub label: String,

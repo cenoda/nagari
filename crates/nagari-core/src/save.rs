@@ -1,0 +1,651 @@
+//! 세이브 데이터 직렬화, 검증, 세션 복원.
+//!
+//! 코어는 파일 경로나 실제 시계에 접근하지 않으며, 전달받은 `saved_at_ms`와 JSON만 다룬다.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::content::Content;
+use crate::item::{ITEM_SLOTS, ItemSlot};
+use crate::player::Player;
+use crate::rng::{CoreRng, RngState};
+use crate::session::{ChangeView, GameSession, GameStatus, LogEntry};
+use crate::time::{GameDateTime, TimeError};
+use crate::weather::Weather;
+
+/// 세이브 파일 형식 식별자.
+pub const SAVE_FORMAT: &str = "nagari-save";
+/// 지원하는 세이브 파일 버전.
+pub const SAVE_VERSION: u32 = 1;
+
+/// 세이브 목록에 표시할 요약 정보.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveSummary {
+    pub date_text: String,
+    pub time_text: String,
+    pub location_name: String,
+    pub status: GameStatus,
+    pub turn: u32,
+}
+
+/// 세션에서 콘텐츠를 제외한 모든 비정적 상태.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveState {
+    pub(crate) player: Player,
+    pub(crate) clock: GameDateTime,
+    pub(crate) turn: u32,
+    pub(crate) seed: u64,
+    pub(crate) weather: Weather,
+    pub(crate) minutes_until_weather_change: u32,
+    pub(crate) rng: RngState,
+    pub(crate) status: GameStatus,
+    pub(crate) location: String,
+    pub(crate) log: Vec<LogEntry>,
+    pub(crate) latest_events: Vec<LogEntry>,
+    pub(crate) latest_changes: Vec<ChangeView>,
+    pub(crate) hunger_tick: u32,
+    pub(crate) stress_tick: u32,
+    pub(crate) pain_tick: u32,
+    pub(crate) temperature_tick: u32,
+    pub(crate) starvation_tick: u32,
+    pub(crate) underwear_tick: u32,
+    pub(crate) underwear_uid: Option<u64>,
+    pub(crate) walking_outdoors: bool,
+}
+
+/// 세이브 파일 전체 구조.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveFile {
+    pub format: String,
+    pub version: u32,
+    pub saved_at_ms: u64,
+    pub summary: SaveSummary,
+    pub state: SaveState,
+}
+
+/// 형식과 버전을 먼저 검사하기 위한 중간 구조.
+#[derive(Deserialize)]
+struct RawSaveFile {
+    format: String,
+    version: u32,
+    saved_at_ms: u64,
+    summary: SaveSummary,
+    state: serde_json::Value,
+}
+
+/// 세이브 직렬화·해석·검증 오류.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveError {
+    /// JSON 직렬화에 실패했다.
+    Serialize(String),
+    /// JSON 형식이 잘못되었거나 필수 필드가 빠졌다.
+    Parse(String),
+    /// `format` 값이 `nagari-save`가 아니다.
+    InvalidFormat(String),
+    /// 지원하지 않는 세이브 버전이다.
+    UnsupportedVersion(u32),
+    /// 날짜·시각 값이 유효 범위를 벗어났다.
+    InvalidClock(TimeError),
+    /// 현재 콘텐츠에 없는 장소 id다.
+    UnknownLocation(String),
+    /// 현재 콘텐츠에 없는 아이템 id다.
+    UnknownItem(String),
+    /// 착용 슬롯에 맞지 않는 아이템이 들어 있다.
+    InvalidEquippedSlot { item_id: String, slot: String },
+    /// `underwear_uid`가 현재 착용 중인 속옷 인스턴스를 가리키지 않는다.
+    InvalidUnderwearUid(u64),
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SaveError::Serialize(message) => {
+                write!(f, "세이브 데이터를 직렬화하지 못했다: {message}")
+            }
+            SaveError::Parse(message) => write!(f, "세이브 파일을 읽지 못했다: {message}"),
+            SaveError::InvalidFormat(format) => {
+                write!(f, "올바른 세이브 형식이 아니다: {format}")
+            }
+            SaveError::UnsupportedVersion(version) => {
+                write!(f, "지원하지 않는 세이브 버전이다: {version}")
+            }
+            SaveError::InvalidClock(error) => {
+                write!(f, "세이브의 날짜·시각이 올바르지 않다: {error}")
+            }
+            SaveError::UnknownLocation(id) => {
+                write!(f, "세이브의 장소가 현재 콘텐츠에 없다: {id}")
+            }
+            SaveError::UnknownItem(id) => {
+                write!(f, "세이브의 물건이 현재 콘텐츠에 없다: {id}")
+            }
+            SaveError::InvalidEquippedSlot { item_id, slot } => {
+                write!(f, "착용 슬롯({slot})에 맞지 않는 물건이다: {item_id}")
+            }
+            SaveError::InvalidUnderwearUid(uid) => {
+                write!(f, "세이브의 속옷 정보가 올바르지 않다: {uid}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
+
+impl SaveFile {
+    /// 세이브 데이터를 JSON 문자열로 직렬화한다.
+    pub fn to_json(&self) -> Result<String, SaveError> {
+        serde_json::to_string_pretty(self).map_err(|error| SaveError::Serialize(error.to_string()))
+    }
+
+    /// JSON 문자열에서 세이브 데이터를 읽고 형식·버전을 검사한다.
+    pub fn from_json(json: &str) -> Result<Self, SaveError> {
+        let raw: RawSaveFile =
+            serde_json::from_str(json).map_err(|error| SaveError::Parse(error.to_string()))?;
+        if raw.format != SAVE_FORMAT {
+            return Err(SaveError::InvalidFormat(raw.format));
+        }
+        if raw.version != SAVE_VERSION {
+            return Err(SaveError::UnsupportedVersion(raw.version));
+        }
+        let state: SaveState = serde_json::from_value(raw.state)
+            .map_err(|error| SaveError::Parse(error.to_string()))?;
+        Ok(Self {
+            format: raw.format,
+            version: raw.version,
+            saved_at_ms: raw.saved_at_ms,
+            summary: raw.summary,
+            state,
+        })
+    }
+}
+
+impl GameSession {
+    /// 현재 세션을 세이브 파일 구조로 내보낸다.
+    #[must_use]
+    pub fn to_save(&self, saved_at_ms: u64) -> SaveFile {
+        SaveFile {
+            format: SAVE_FORMAT.to_string(),
+            version: SAVE_VERSION,
+            saved_at_ms,
+            summary: SaveSummary {
+                date_text: self.clock.date_label(),
+                time_text: self.clock.time_label(),
+                location_name: self.location_name(&self.location),
+                status: self.status,
+                turn: self.turn,
+            },
+            state: SaveState {
+                player: self.player.clone(),
+                clock: self.clock,
+                turn: self.turn,
+                seed: self.seed,
+                weather: self.weather,
+                minutes_until_weather_change: self.minutes_until_weather_change,
+                rng: self.rng.state(),
+                status: self.status,
+                location: self.location.clone(),
+                log: self.log.clone(),
+                latest_events: self.latest_events.clone(),
+                latest_changes: self.latest_changes.clone(),
+                hunger_tick: self.hunger_tick,
+                stress_tick: self.stress_tick,
+                pain_tick: self.pain_tick,
+                temperature_tick: self.temperature_tick,
+                starvation_tick: self.starvation_tick,
+                underwear_tick: self.underwear_tick,
+                underwear_uid: self.underwear_uid,
+                walking_outdoors: self.walking_outdoors,
+            },
+        }
+    }
+
+    /// 세이브 파일과 콘텐츠로 세션을 검증하고 복원한다.
+    pub fn from_save(content: Content, save: SaveFile) -> Result<Self, SaveError> {
+        if save.format != SAVE_FORMAT {
+            return Err(SaveError::InvalidFormat(save.format));
+        }
+        if save.version != SAVE_VERSION {
+            return Err(SaveError::UnsupportedVersion(save.version));
+        }
+
+        let state = save.state;
+        GameDateTime::new(
+            state.clock.year,
+            state.clock.month,
+            state.clock.day,
+            state.clock.hour,
+            state.clock.minute,
+        )
+        .map_err(SaveError::InvalidClock)?;
+
+        if content.world.location(&state.location).is_none() {
+            return Err(SaveError::UnknownLocation(state.location));
+        }
+
+        for instance in state.player.inventory.carried() {
+            if content.items.get(&instance.item_id).is_none() {
+                return Err(SaveError::UnknownItem(instance.item_id.clone()));
+            }
+        }
+
+        for slot in ITEM_SLOTS {
+            if let Some(instance) = state.player.inventory.equipped(slot) {
+                let Some(def) = content.items.get(&instance.item_id) else {
+                    return Err(SaveError::UnknownItem(instance.item_id.clone()));
+                };
+                if def.slot != Some(slot) {
+                    return Err(SaveError::InvalidEquippedSlot {
+                        item_id: instance.item_id.clone(),
+                        slot: slot.key().to_string(),
+                    });
+                }
+            }
+        }
+
+        if let Some(uid) = state.underwear_uid {
+            let matches_worn = state
+                .player
+                .inventory
+                .equipped(ItemSlot::Underwear)
+                .is_some_and(|instance| {
+                    instance.uid == uid
+                        && content
+                            .items
+                            .get(&instance.item_id)
+                            .and_then(|def| def.slot)
+                            == Some(ItemSlot::Underwear)
+                });
+            if !matches_worn {
+                return Err(SaveError::InvalidUnderwearUid(uid));
+            }
+        }
+
+        let rng = CoreRng::from_state(state.rng);
+
+        Ok(Self {
+            world: content.world,
+            actions: content.actions,
+            items: content.items,
+            player: state.player,
+            clock: state.clock,
+            turn: state.turn,
+            seed: state.seed,
+            weather: state.weather,
+            minutes_until_weather_change: state.minutes_until_weather_change,
+            rng,
+            status: state.status,
+            location: state.location,
+            log: state.log,
+            latest_events: state.latest_events,
+            latest_changes: state.latest_changes,
+            hunger_tick: state.hunger_tick,
+            stress_tick: state.stress_tick,
+            pain_tick: state.pain_tick,
+            temperature_tick: state.temperature_tick,
+            starvation_tick: state.starvation_tick,
+            underwear_tick: state.underwear_tick,
+            underwear_uid: state.underwear_uid,
+            walking_outdoors: state.walking_outdoors,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::SessionError;
+
+    fn load_content() -> Content {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        Content::load_dir(&dir).expect("content/ 파일을 읽어야 한다")
+    }
+
+    fn find_emergency_session(status_target: GameStatus) -> GameSession {
+        let content = load_content();
+        for seed in 0..128 {
+            let mut session = GameSession::new(content.clone(), seed);
+            session.player.vitals.health = 0;
+            if session.travel("neighbor_house").is_ok() && session.status == status_target {
+                return session;
+            }
+        }
+        panic!("{status_target:?} 상태에 도달하는 시드를 찾지 못했다");
+    }
+
+    #[test]
+    fn round_trip_after_mixed_commands_preserves_view() {
+        let content = load_content();
+        let mut session = find_emergency_session(GameStatus::Hospitalized);
+        // 입원 상태로 한 번 저장-복원 확인
+        let hospital_save = SaveFile::from_json(
+            &session
+                .to_save(1_700_000_000_000)
+                .to_json()
+                .expect("직렬화 성공"),
+        )
+        .expect("역직렬화 성공");
+        let mut restored =
+            GameSession::from_save(content.clone(), hospital_save).expect("복원 성공");
+        assert_eq!(restored.view(), session.view());
+
+        // 퇴원 후 이동·착용·행동을 섞어 진행한 뒤 다시 라운드트립
+        session.discharge();
+        restored.discharge();
+        let cap_uid = session
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .find(|item| item.item_id == "wool_cap")
+            .expect("털모자가 있어야 한다")
+            .uid;
+        session.equip(cap_uid).expect("착용 성공");
+        session.travel("village_hall").expect("이동 성공");
+        session.travel("post_office").expect("이동 성공");
+        session.travel("passenger_pier").expect("이동 성공");
+        session.travel("fishing_dock").expect("이동 성공");
+        session.travel("breakwater").expect("이동 성공");
+        session.perform_action("shore_fishing").expect("낚시 성공");
+        session.unequip("hat").expect("해제 성공");
+
+        let save = session.to_save(1_700_000_123_456);
+        assert_eq!(save.format, SAVE_FORMAT);
+        assert_eq!(save.version, SAVE_VERSION);
+        assert_eq!(save.saved_at_ms, 1_700_000_123_456);
+        assert_eq!(save.summary.turn, session.turn);
+        assert_eq!(save.summary.status, GameStatus::Alive);
+
+        let json = save.to_json().expect("직렬화 성공");
+        let parsed = SaveFile::from_json(&json).expect("파싱 성공");
+        let reloaded = GameSession::from_save(content, parsed).expect("복원 성공");
+        assert_eq!(reloaded.view(), session.view());
+    }
+
+    #[test]
+    fn rng_continuity_over_fifty_plus_commands_including_catch_and_weather() {
+        let content = load_content();
+        let mut continuing = GameSession::new(content.clone(), 2026);
+
+        // 초반 몇 턴 진행 후 저장
+        let cap_uid = continuing
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .find(|item| item.item_id == "wool_cap")
+            .unwrap()
+            .uid;
+        continuing.equip(cap_uid).unwrap();
+        continuing.travel("village_hall").unwrap();
+        continuing.travel("post_office").unwrap();
+        continuing.travel("passenger_pier").unwrap();
+        continuing.travel("fishing_dock").unwrap();
+        continuing.travel("breakwater").unwrap();
+        continuing.perform_action("shore_fishing").unwrap();
+
+        let json = continuing.to_save(1000).to_json().unwrap();
+        let mut loaded =
+            GameSession::from_save(content, SaveFile::from_json(&json).unwrap()).unwrap();
+        assert_eq!(loaded.view(), continuing.view());
+
+        let initial_weather = continuing.weather;
+        let mut saw_weather_change = false;
+        let mut saw_fish_catch = false;
+        let mut command_count = 0;
+
+        // 50회 이상 동일 명령을 두 세션에 실행하면서 매 단계 뷰가 같은지 검증
+        for round in 0..15 {
+            // 방파제 낚시 3회 (어획표 판정 + 450분 경과로 날씨 변화 유발)
+            for _ in 0..3 {
+                if continuing.status() == GameStatus::Hospitalized {
+                    continuing.discharge();
+                    loaded.discharge();
+                }
+                if continuing.status() != GameStatus::Alive {
+                    break;
+                }
+                let a = continuing.perform_action("shore_fishing");
+                let b = loaded.perform_action("shore_fishing");
+                assert_eq!(a.is_ok(), b.is_ok(), "round {round} fishing");
+                assert_eq!(continuing.view(), loaded.view());
+                command_count += 1;
+
+                if continuing.weather != initial_weather {
+                    saw_weather_change = true;
+                }
+                if continuing.player.inventory.carried().iter().any(|item| {
+                    matches!(
+                        item.item_id.as_str(),
+                        "halfbeak" | "rockfish" | "black_rockfish" | "black_sea_bream"
+                    )
+                }) {
+                    saw_fish_catch = true;
+                }
+            }
+
+            // 선착장으로 이동해 그물 손질 후 다시 방파제로 이동
+            for step in [
+                ("travel", "fishing_dock"),
+                ("action", "sort_nets"),
+                ("travel", "breakwater"),
+            ] {
+                if continuing.status() == GameStatus::Hospitalized {
+                    continuing.discharge();
+                    loaded.discharge();
+                }
+                if continuing.status() != GameStatus::Alive {
+                    break;
+                }
+                match step.0 {
+                    "travel" => {
+                        let _ = continuing.travel(step.1);
+                        let _ = loaded.travel(step.1);
+                    }
+                    _ => {
+                        let _ = continuing.perform_action(step.1);
+                        let _ = loaded.perform_action(step.1);
+                    }
+                }
+                assert_eq!(continuing.view(), loaded.view());
+                command_count += 1;
+            }
+        }
+
+        assert!(
+            command_count >= 50,
+            "최소 50개 이상의 명령을 실행해야 한다: {command_count}"
+        );
+        assert!(saw_weather_change, "날씨 변화가 한 번 이상 발생해야 한다");
+        assert!(
+            saw_fish_catch,
+            "어획표 판정으로 생선을 한 마리 이상 낚아야 한다"
+        );
+    }
+
+    #[test]
+    fn saving_mid_game_does_not_change_later_results() {
+        let content = load_content();
+        let mut never_saved = GameSession::new(content.clone(), 777);
+        let mut saved_often = GameSession::new(content, 777);
+
+        let script: Vec<(&str, &str)> = vec![
+            ("travel", "neighbor_house"),
+            ("action", "help_neighbor_chores"),
+            ("travel", "alley_laundry"),
+            ("action", "do_laundry"),
+            ("travel", "shared_warehouse"),
+            ("action", "haul_warehouse_supplies"),
+            ("travel", "village_hall"),
+            ("action", "check_notice_board"),
+            ("travel", "post_office"),
+            ("travel", "passenger_pier"),
+            ("travel", "fishing_dock"),
+            ("action", "sort_nets"),
+            ("travel", "breakwater"),
+            ("action", "shore_fishing"),
+            ("action", "shore_fishing"),
+            ("action", "shore_fishing"),
+            ("travel", "fishing_dock"),
+            ("travel", "auction_house"),
+            ("action", "unload_catch"),
+            ("travel", "fishing_dock"),
+            ("travel", "passenger_pier"),
+            ("travel", "post_office"),
+            ("travel", "village_hall"),
+            ("travel", "home"),
+            ("action", "rest_at_home"),
+        ];
+
+        for (i, (kind, arg)) in script.into_iter().enumerate() {
+            let _ = saved_often.to_save(i as u64 * 1000).to_json().unwrap();
+            match kind {
+                "travel" => {
+                    let _ = never_saved.travel(arg);
+                    let _ = saved_often.travel(arg);
+                }
+                _ => {
+                    let _ = never_saved.perform_action(arg);
+                    let _ = saved_often.perform_action(arg);
+                }
+            }
+            assert_eq!(never_saved.view(), saved_often.view());
+        }
+    }
+
+    #[test]
+    fn rejections_cover_format_version_json_location_item_and_underwear_uid() {
+        let content = load_content();
+        let session = GameSession::new(content.clone(), 55);
+        let valid_save = session.to_save(500);
+        let valid_json = valid_save.to_json().unwrap();
+
+        // 잘못된 format (JSON 파싱 단계 및 from_save 단계)
+        let bad_format_json = valid_json.replace("\"nagari-save\"", "\"other-save\"");
+        assert!(matches!(
+            SaveFile::from_json(&bad_format_json),
+            Err(SaveError::InvalidFormat(_))
+        ));
+        let mut bad_format = valid_save.clone();
+        bad_format.format = "other-save".to_string();
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_format),
+            Err(SaveError::InvalidFormat(_))
+        ));
+
+        // 잘못된 version
+        let bad_version_json = valid_json.replace("\"version\": 1", "\"version\": 2");
+        assert!(matches!(
+            SaveFile::from_json(&bad_version_json),
+            Err(SaveError::UnsupportedVersion(2))
+        ));
+        let mut bad_version = valid_save.clone();
+        bad_version.version = 2;
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_version),
+            Err(SaveError::UnsupportedVersion(2))
+        ));
+
+        // 깨진 JSON
+        assert!(matches!(
+            SaveFile::from_json("{ broken"),
+            Err(SaveError::Parse(_))
+        ));
+
+        // 존재하지 않는 장소 id
+        let mut bad_location = valid_save.clone();
+        bad_location.state.location = "unknown_place".to_string();
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_location),
+            Err(SaveError::UnknownLocation(_))
+        ));
+
+        // 존재하지 않는 아이템 id (소지품)
+        let mut bad_carried_item = valid_save.clone();
+        bad_carried_item
+            .state
+            .player
+            .inventory
+            .add_carried("ghost_item", 0);
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_carried_item),
+            Err(SaveError::UnknownItem(_))
+        ));
+
+        // 존재하지 않는 아이템 id (착용 슬롯)
+        let mut bad_worn_item = valid_save.clone();
+        bad_worn_item
+            .state
+            .player
+            .inventory
+            .equipped_mut(ItemSlot::Top)
+            .unwrap()
+            .item_id = "ghost_shirt".to_string();
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_worn_item),
+            Err(SaveError::UnknownItem(_))
+        ));
+
+        // 잘못된 underwear_uid (존재하지 않는 uid)
+        let mut bad_underwear_uid = valid_save.clone();
+        bad_underwear_uid.state.underwear_uid = Some(99_999);
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_underwear_uid),
+            Err(SaveError::InvalidUnderwearUid(99_999))
+        ));
+
+        // 잘못된 underwear_uid (들고 있는 다른 물건의 uid)
+        let cap_uid = valid_save.state.player.inventory.carried()[0].uid;
+        let mut cap_as_underwear = valid_save.clone();
+        cap_as_underwear.state.underwear_uid = Some(cap_uid);
+        assert!(matches!(
+            GameSession::from_save(content.clone(), cap_as_underwear),
+            Err(SaveError::InvalidUnderwearUid(_))
+        ));
+
+        // 잘못된 underwear_uid (속옷 슬롯이 비어 있는데 uid가 남아 있는 경우)
+        let mut missing_worn_underwear = valid_save.clone();
+        missing_worn_underwear
+            .state
+            .player
+            .inventory
+            .take_equipped(ItemSlot::Underwear);
+        assert!(matches!(
+            GameSession::from_save(content.clone(), missing_worn_underwear.clone()),
+            Err(SaveError::InvalidUnderwearUid(_))
+        ));
+
+        // 속옷이 없고 underwear_uid도 None이면 정상 복원된다
+        missing_worn_underwear.state.underwear_uid = None;
+        assert!(GameSession::from_save(content, missing_worn_underwear).is_ok());
+    }
+
+    #[test]
+    fn hospitalized_and_dead_sessions_round_trip() {
+        let content = load_content();
+
+        let hospitalized = find_emergency_session(GameStatus::Hospitalized);
+        let hosp_json = hospitalized.to_save(10).to_json().unwrap();
+        let mut hosp_loaded =
+            GameSession::from_save(content.clone(), SaveFile::from_json(&hosp_json).unwrap())
+                .unwrap();
+        assert_eq!(hosp_loaded.view(), hospitalized.view());
+        assert_eq!(hosp_loaded.status(), GameStatus::Hospitalized);
+        assert!(matches!(
+            hosp_loaded.travel("village_hall"),
+            Err(SessionError::Hospitalized)
+        ));
+        hosp_loaded.discharge();
+        assert_eq!(hosp_loaded.status(), GameStatus::Alive);
+
+        let deceased = find_emergency_session(GameStatus::Deceased);
+        let dead_json = deceased.to_save(20).to_json().unwrap();
+        let mut dead_loaded =
+            GameSession::from_save(content, SaveFile::from_json(&dead_json).unwrap()).unwrap();
+        assert_eq!(dead_loaded.view(), deceased.view());
+        assert_eq!(dead_loaded.status(), GameStatus::Deceased);
+        assert!(matches!(
+            dead_loaded.perform_action("rest_at_home"),
+            Err(SessionError::Deceased)
+        ));
+    }
+}

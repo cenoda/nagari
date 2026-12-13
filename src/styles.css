@@ -322,23 +322,6 @@ body {
   color: var(--ink-faint);
 }
 
-.text-button {
-  align-self: flex-start;
-  margin-top: auto;
-  padding: 0.25rem 0;
-  font: inherit;
-  font-size: 0.8rem;
-  color: var(--ink-faint);
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-
-.text-button:hover:enabled,
-.text-button[data-armed="true"] {
-  color: var(--danger);
-}
-
 /* 이야기 */
 
 #story {
@@ -672,8 +655,14 @@ body {
   cursor: pointer;
 }
 
-.map-button:hover {
+.map-button:hover:enabled {
   background-color: var(--hover);
+}
+
+.map-button:disabled {
+  color: var(--ink-faint);
+  border-color: var(--rule);
+  cursor: default;
 }
 
 /* 전체 지도 오버레이 */
@@ -843,6 +832,161 @@ body {
   outline-offset: 2px;
 }
 
+/* 저장 / 불러오기 오버레이 */
+
+.save-container {
+  background-color: var(--paper);
+  border: 2px solid var(--ink);
+  width: 36rem;
+  max-width: 96vw;
+  max-height: 96vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.save-body {
+  padding: 0.75rem 0.9rem;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.save-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+}
+
+.save-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0.25rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.save-slot-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.save-slot-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.save-slot-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.save-slot-saved-at {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-faint);
+}
+
+.save-slot-detail {
+  margin-top: 0.2rem;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.save-slot-detail.is-empty {
+  color: var(--ink-faint);
+}
+
+.save-slot-detail.is-unreadable {
+  color: var(--danger);
+}
+
+.save-slot-actions {
+  display: flex;
+  flex: none;
+  gap: 0.4rem;
+}
+
+.save-action-button {
+  padding: 0.25rem 0.65rem;
+  font: inherit;
+  font-size: 0.82rem;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--rule);
+  cursor: pointer;
+}
+
+.save-action-button:hover:enabled,
+.save-action-button:focus-visible {
+  background-color: var(--hover);
+  border-color: var(--ink-soft);
+  outline: none;
+}
+
+.save-action-button:disabled {
+  color: var(--ink-faint);
+  cursor: default;
+}
+
+.save-action-danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.save-action-danger:hover:enabled {
+  color: #fff;
+  background-color: var(--danger);
+  border-color: var(--danger);
+}
+
+.save-confirm {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--danger);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.save-confirm[hidden] {
+  display: none;
+}
+
+.save-confirm-message {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink);
+  flex: 1;
+  min-width: 12rem;
+}
+
+.save-confirm-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+/* 새 게임은 자동 저장을 대체하므로 위험 동작으로 강조한다. */
+.save-new-game {
+  padding: 0.4rem 1rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.save-new-game:hover:enabled,
+.save-new-game:focus-visible {
+  color: #fff;
+  background-color: var(--danger);
+  border-color: var(--danger);
+}
+
 /* 좁은 화면: 몸 상태를 위로 */
 
 @media (max-width: 760px) {
@@ -867,55 +1011,6 @@ body {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
     gap: 0.75rem 1.25rem;
-  }
-
-  .panel-heading {
-  margin: 1.6rem 0 0.4rem;
-  font-size: 0.85rem;
-  font-weight: 400;
-  color: var(--ink-soft);
-}
-
-/* 착용 슬롯: 한 줄에 한 칸, 이름만 보여 준다. */
-
-.equipment {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 0.85rem;
-}
-
-.equipment-line {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.16rem 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.equipment-line:last-child {
-  border-bottom: none;
-}
-
-.equipment-slot {
-  color: var(--ink-faint);
-}
-
-.equipment-name {
-  overflow: hidden;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.equipment-line.is-empty .equipment-name {
-  color: var(--ink-faint);
-}
-
-.text-button {
-    margin-top: 0.75rem;
   }
 
   .portrait,
