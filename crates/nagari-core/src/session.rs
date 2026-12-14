@@ -30,6 +30,10 @@ pub const STRESS_TICK_MINUTES: u32 = 120;
 pub const PAIN_RECOVERY_MINUTES: u32 = 180;
 /// 착용·해제에 드는 시간(분).
 pub const EQUIP_MINUTES: u32 = 1;
+/// 보관함 넣기·꺼내기·현금 넣기·찾기에 드는 시간(분).
+pub const STORAGE_MINUTES: u32 = 1;
+/// 유료 행동의 결과물이 가방에 다 들어가지 않을 때 보여 주는 문구.
+pub const BLOCKED_BAG_FULL: &str = "가방에 자리가 없다";
 /// 체온 쾌적도가 쾌적 목표로 돌아오는 주기(분).
 pub const TEMPERATURE_TICK_MINUTES: u32 = 60;
 /// 야외에서 쾌적하다고 느끼는 기준 기온(°C).
@@ -118,6 +122,24 @@ pub enum SessionError {
         required: u32,
         available: u32,
     },
+    /// 요리에 필요한 재료가 모자란다.
+    MissingIngredients { action: String, missing: String },
+    /// 유료 행동의 결과물이 가방에 다 들어가지 않는다.
+    NoRoomInBag { action: String },
+    /// 보관함이 있는 곳이 아니다.
+    NotAtStorage,
+    /// 보관함이 가득 찼다.
+    StorageFull { limit: u32 },
+    /// 보관함에 없는 물건이다.
+    UnknownStoredItem(u64),
+    /// 착용한 물건은 보관함에 넣을 수 없다.
+    CannotStoreWorn,
+    /// 금액이 1원 미만이다.
+    InvalidCashAmount { amount: i64 },
+    /// 들고 있는 현금이 모자란다.
+    NotEnoughCash { available: i64 },
+    /// 보관함에 둔 돈이 모자란다.
+    NotEnoughStoredCash { available: i64 },
 }
 
 impl fmt::Display for SessionError {
@@ -175,6 +197,33 @@ impl fmt::Display for SessionError {
                     f,
                     "'{action}'에는 '{item}'이(가) {required}개 필요한데 {available}개뿐이다"
                 )
+            }
+            SessionError::MissingIngredients { action, missing } => {
+                write!(f, "'{action}'에는 재료가 모자란다: {missing}")
+            }
+            SessionError::NoRoomInBag { action } => {
+                write!(f, "'{action}'을(를) 하려면 가방에 자리가 있어야 한다")
+            }
+            SessionError::NotAtStorage => {
+                write!(f, "보관함이 있는 곳에서만 할 수 있다")
+            }
+            SessionError::StorageFull { limit } => {
+                write!(f, "보관함이 가득 찼다 (한도 {limit}개)")
+            }
+            SessionError::UnknownStoredItem(uid) => {
+                write!(f, "보관함에 없는 물건이다: {uid}")
+            }
+            SessionError::CannotStoreWorn => {
+                write!(f, "착용한 물건은 보관함에 넣을 수 없다")
+            }
+            SessionError::InvalidCashAmount { amount } => {
+                write!(f, "금액이 올바르지 않다: {amount}")
+            }
+            SessionError::NotEnoughCash { available } => {
+                write!(f, "소지금이 모자란다 (가진 돈 {available}원)")
+            }
+            SessionError::NotEnoughStoredCash { available } => {
+                write!(f, "보관함에 둔 돈이 모자란다 (보관한 돈 {available}원)")
             }
         }
     }
@@ -242,10 +291,14 @@ pub struct GameSession {
     pub(crate) temperature_tick: u32,
     pub(crate) starvation_tick: u32,
     pub(crate) underwear_tick: u32,
-    /// 내구도 주기를 세고 있는 속옥 인스턴스.
+    /// 내구도 주기를 세고 있는 속옷 인스턴스.
     pub(crate) underwear_uid: Option<u64>,
     /// 실외 길을 걷는 중인지. 걷는 동안은 출발지가 실내여도 노출로 계산한다.
     pub(crate) walking_outdoors: bool,
+    /// 집 보관함에 둔 물건들. uid를 그대로 둔다.
+    pub(crate) storage_items: Vec<crate::item::ItemInstance>,
+    /// 보관함에 둔 돈(원). 0 이상이다.
+    pub(crate) stored_cash_krw: i64,
 }
 
 impl GameSession {
@@ -297,6 +350,8 @@ impl GameSession {
             underwear_tick: UNDERWEAR_WEAR_MINUTES,
             underwear_uid,
             walking_outdoors: false,
+            storage_items: Vec::new(),
+            stored_cash_krw: 0,
         };
 
         let opening = format!(
@@ -389,6 +444,7 @@ impl GameSession {
                 .iter()
                 .filter(|definition| definition.location_id == self.location)
                 .filter(|definition| self.has_required_items(definition))
+                .filter(|definition| self.has_key_ingredients(definition))
                 .map(|definition| ActionView {
                     id: definition.id.clone(),
                     name: definition.name.clone(),
@@ -397,6 +453,8 @@ impl GameSession {
                     can_afford: self.player.money_krw >= definition.cost_krw,
                     open: definition.is_open_at(self.clock.hour),
                     closed_reason: definition.closed_reason(self.clock.hour),
+                    blocked_reason: self.blocked_reason(definition),
+                    ingredients_text: self.ingredients_text(definition),
                     base_minutes: definition.base_minutes,
                     estimated_minutes: action::modified_minutes(
                         definition.base_minutes,
@@ -417,15 +475,15 @@ impl GameSession {
             .into_iter()
             .map(|slot| self.slot_view(slot, can_act))
             .collect();
-        let carried = self
-            .player
-            .inventory
-            .carried()
-            .iter()
-            .map(|instance| {
+        let storage_room = self.storage_has_room();
+        let at_storage = self.at_storage_location();
+        let carried = group_instances(self.player.inventory.carried())
+            .into_iter()
+            .map(|(instance, count)| {
                 let def = self.items.get(&instance.item_id);
                 ItemView {
                     uid: instance.uid,
+                    count,
                     item_id: instance.item_id.clone(),
                     name: def.map_or_else(
                         || instance.item_id.clone(),
@@ -445,9 +503,11 @@ impl GameSession {
                                 .slot
                                 .is_some_and(|slot| self.carry_fits_after(slot, Some(definition)))
                         }),
+                    can_store: can_act && at_storage && storage_room,
                 }
             })
             .collect();
+        let storage = self.storage_view(can_act);
 
         let log_start = self.log.len().saturating_sub(VIEW_LOG_LIMIT);
         GameView {
@@ -492,6 +552,7 @@ impl GameSession {
             carry_limit,
             equipped,
             carried,
+            storage,
             latest_events: self.latest_events.iter().map(LogEntry::to_view).collect(),
             latest_changes: self.latest_changes.clone(),
             log: self.log[log_start..]
@@ -693,6 +754,167 @@ impl GameSession {
         Ok(self.view())
     }
 
+    /// 들고 있는 물건을 집 보관함에 넣는다. 1분이 걸린다.
+    pub fn store_item(&mut self, uid: u64) -> Result<GameView, SessionError> {
+        self.ensure_can_act()?;
+        let (storage_name, storage_capacity) = self.storage_info()?;
+        if !self.at_storage_location() {
+            return Err(SessionError::NotAtStorage);
+        }
+        let count = u32::try_from(self.storage_items.len()).unwrap_or(u32::MAX);
+        if count >= storage_capacity {
+            return Err(SessionError::StorageFull {
+                limit: storage_capacity,
+            });
+        }
+        let Some(instance) = self.player.inventory.carried_instance(uid).cloned() else {
+            if self.is_worn_uid(uid) {
+                return Err(SessionError::CannotStoreWorn);
+            }
+            return Err(SessionError::UnknownItem(uid));
+        };
+        let name = self.item_name(&instance.item_id);
+
+        let before = self.capture_snapshot();
+        self.latest_events.clear();
+        self.turn += 1;
+        self.advance_minutes(STORAGE_MINUTES);
+        self.player.inventory.remove_carried(uid);
+        self.storage_items.push(instance);
+        self.push_log(
+            LogKind::Action,
+            format!(
+                "{}{} {storage_name}에 넣었다.",
+                name,
+                object_particle(&name)
+            ),
+        );
+        self.check_emergency();
+        self.latest_changes = self.build_changes(&before, STORAGE_MINUTES);
+        Ok(self.view())
+    }
+
+    /// 집 보관함에서 물건을 꺼내 가방에 넣는다. 1분이 걸린다.
+    pub fn take_item(&mut self, uid: u64) -> Result<GameView, SessionError> {
+        self.ensure_can_act()?;
+        let (storage_name, _) = self.storage_info()?;
+        if !self.at_storage_location() {
+            return Err(SessionError::NotAtStorage);
+        }
+        let Some(index) = self
+            .storage_items
+            .iter()
+            .position(|instance| instance.uid == uid)
+        else {
+            return Err(SessionError::UnknownStoredItem(uid));
+        };
+        let carried = u32::try_from(self.player.inventory.carried_len()).unwrap_or(u32::MAX);
+        let limit = self.player.inventory.carry_limit(&self.items);
+        if carried >= limit {
+            return Err(SessionError::CarryFull { limit });
+        }
+        let name = self.item_name(&self.storage_items[index].item_id);
+
+        let before = self.capture_snapshot();
+        self.latest_events.clear();
+        self.turn += 1;
+        self.advance_minutes(STORAGE_MINUTES);
+        let instance = self.storage_items.remove(index);
+        self.player.inventory.add_carried_instance(instance);
+        self.push_log(
+            LogKind::Action,
+            format!(
+                "{storage_name}에서 {}{} 꺼냈다.",
+                name,
+                object_particle(&name)
+            ),
+        );
+        self.check_emergency();
+        self.latest_changes = self.build_changes(&before, STORAGE_MINUTES);
+        Ok(self.view())
+    }
+
+    /// 들고 있는 현금을 보관함에 넣는다. 1분이 걸린다.
+    pub fn stash_cash(&mut self, amount: i64) -> Result<GameView, SessionError> {
+        self.ensure_can_act()?;
+        let (storage_name, _) = self.storage_info()?;
+        if !self.at_storage_location() {
+            return Err(SessionError::NotAtStorage);
+        }
+        if amount < 1 {
+            return Err(SessionError::InvalidCashAmount { amount });
+        }
+        if amount > self.player.money_krw {
+            return Err(SessionError::NotEnoughCash {
+                available: self.player.money_krw,
+            });
+        }
+
+        let before = self.capture_snapshot();
+        self.latest_events.clear();
+        self.turn += 1;
+        self.advance_minutes(STORAGE_MINUTES);
+        self.player.money_krw -= amount;
+        self.stored_cash_krw += amount;
+        self.push_log(
+            LogKind::Action,
+            format!("{storage_name}에 {}원을 넣었다.", format_krw(amount)),
+        );
+        self.check_emergency();
+        self.latest_changes = self.build_changes(&before, STORAGE_MINUTES);
+        Ok(self.view())
+    }
+
+    /// 보관함에 둔 돈을 찾아 가방에 넣는다. 1분이 걸린다.
+    pub fn withdraw_cash(&mut self, amount: i64) -> Result<GameView, SessionError> {
+        self.ensure_can_act()?;
+        let (storage_name, _) = self.storage_info()?;
+        if !self.at_storage_location() {
+            return Err(SessionError::NotAtStorage);
+        }
+        if amount < 1 {
+            return Err(SessionError::InvalidCashAmount { amount });
+        }
+        if amount > self.stored_cash_krw {
+            return Err(SessionError::NotEnoughStoredCash {
+                available: self.stored_cash_krw,
+            });
+        }
+
+        let before = self.capture_snapshot();
+        self.latest_events.clear();
+        self.turn += 1;
+        self.advance_minutes(STORAGE_MINUTES);
+        self.player.money_krw += amount;
+        self.stored_cash_krw -= amount;
+        self.push_log(
+            LogKind::Action,
+            format!("{storage_name}에서 {}원을 꺼냈다.", format_krw(amount)),
+        );
+        self.check_emergency();
+        self.latest_changes = self.build_changes(&before, STORAGE_MINUTES);
+        Ok(self.view())
+    }
+
+    /// 보관함 이름과 수용량. 보관함이 없으면 보관 장소 오류를 돌려준다.
+    fn storage_info(&self) -> Result<(String, u32), SessionError> {
+        self.world
+            .storage_location()
+            .and_then(|def| {
+                def.storage
+                    .as_ref()
+                    .map(|storage| (storage.name.clone(), storage.capacity))
+            })
+            .ok_or(SessionError::NotAtStorage)
+    }
+
+    /// 착용한 물건의 uid인지.
+    fn is_worn_uid(&self, uid: u64) -> bool {
+        ITEM_SLOTS
+            .into_iter()
+            .any(|slot| self.player.inventory.equipped_uid(slot) == Some(uid))
+    }
+
     /// 행동 실행. 1턴을 소모한다.
     pub fn perform_action(&mut self, action_id: &str) -> Result<GameView, SessionError> {
         self.ensure_can_act()?;
@@ -728,6 +950,17 @@ impl GameSession {
                     available,
                 });
             }
+        }
+        if let Some(missing) = self.missing_ingredients_text(&definition) {
+            return Err(SessionError::MissingIngredients {
+                action: definition.name,
+                missing,
+            });
+        }
+        if definition.cost_krw > 0 && !self.success_grants_fit(&definition) {
+            return Err(SessionError::NoRoomInBag {
+                action: definition.name,
+            });
         }
         if self.player.money_krw < definition.cost_krw {
             return Err(SessionError::InsufficientFunds {
@@ -768,6 +1001,8 @@ impl GameSession {
         self.latest_events.clear();
         self.turn += 1;
         self.player.money_krw -= definition.cost_krw;
+        // 재료는 성공·실패 모두 쓴다. 판정이 끝난 뒤에 가장 낮은 uid부터 뺀다.
+        self.consume_ingredients(&definition);
         let mut notes = self.apply_outcome(outcome);
         if let Some(caught) = caught {
             let name = self.item_name(&caught);
@@ -790,6 +1025,187 @@ impl GameSession {
             Some(requirement) => self.carried_count(&requirement.id) >= requirement.count,
             None => true,
         }
+    }
+
+    /// 핵심(`key`) 재료가 모두 모였는지. 핵심 재료가 모자라면 목록에서 뺀다.
+    fn has_key_ingredients(&self, definition: &ActionDef) -> bool {
+        definition
+            .ingredients
+            .iter()
+            .filter(|row| row.key)
+            .all(|row| self.ingredient_available(&row.id) >= row.count)
+    }
+
+    /// 재료 안내 문구. 재료가 없으면 `None`.
+    fn ingredients_text(&self, definition: &ActionDef) -> Option<String> {
+        if definition.ingredients.is_empty() {
+            return None;
+        }
+        let parts: Vec<String> = definition
+            .ingredients
+            .iter()
+            .map(|row| format!("{} {}", self.item_name(&row.id), row.count))
+            .collect();
+        Some(format!("재료: {}", parts.join(", ")))
+    }
+
+    /// 모자란 재료 목록을 `두부 1개, 무 1개` 형태로 묶는다. 모자람이 없으면 `None`.
+    fn missing_ingredients_text(&self, definition: &ActionDef) -> Option<String> {
+        if definition.ingredients.is_empty() {
+            return None;
+        }
+        let parts: Vec<String> = definition
+            .ingredients
+            .iter()
+            .filter_map(|row| {
+                let available = self.ingredient_available(&row.id);
+                if available >= row.count {
+                    return None;
+                }
+                let short = row.count - available;
+                Some(format!("{} {short}개", self.item_name(&row.id)))
+            })
+            .collect();
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join(", "))
+        }
+    }
+
+    /// 목록에 잠금 사유를 붙인다. 재료 부족이 먼저고, 다음이 가방 자리다.
+    fn blocked_reason(&self, definition: &ActionDef) -> Option<String> {
+        if let Some(missing) = self.missing_ingredients_text(definition) {
+            return Some(format!("재료가 모자란다: {missing}"));
+        }
+        if definition.cost_krw > 0 && !self.success_grants_fit(definition) {
+            return Some(BLOCKED_BAG_FULL.to_string());
+        }
+        None
+    }
+
+    /// 유료 행동의 성공 보상이 가방에 다 들어가는지.
+    fn success_grants_fit(&self, definition: &ActionDef) -> bool {
+        let needed: u32 = definition
+            .success
+            .grant_items
+            .iter()
+            .map(|grant| grant.count)
+            .sum();
+        let carried = u32::try_from(self.player.inventory.carried_len()).unwrap_or(u32::MAX);
+        let limit = self.player.inventory.carry_limit(&self.items);
+        carried.saturating_add(needed) <= limit
+    }
+
+    /// 재료로 쓸 수 있는 개수. 가방에 든 것에 보관함(보관 장소에 있을 때만)을 더한다.
+    fn ingredient_available(&self, item_id: &str) -> u32 {
+        let mut count = self.carried_count(item_id);
+        if self.at_storage_location() {
+            count = count.saturating_add(self.stored_count(item_id));
+        }
+        count
+    }
+
+    /// 보관함에 든 특정 아이템의 개수.
+    fn stored_count(&self, item_id: &str) -> u32 {
+        u32::try_from(
+            self.storage_items
+                .iter()
+                .filter(|instance| instance.item_id == item_id)
+                .count(),
+        )
+        .unwrap_or(u32::MAX)
+    }
+
+    /// 재료를 가방과 보관함에서 가장 낮은 uid부터 뺀다. 성공·실패 모두 부른다.
+    /// 보관함은 보관 장소에 있을 때만 쓴다(`ingredient_available`과 같은 기준).
+    fn consume_ingredients(&mut self, definition: &ActionDef) {
+        let use_storage = self.at_storage_location();
+        for row in &definition.ingredients {
+            if row.count == 0 {
+                continue;
+            }
+            let mut uids: Vec<u64> = self
+                .player
+                .inventory
+                .carried()
+                .iter()
+                .filter(|instance| instance.item_id == row.id)
+                .map(|instance| instance.uid)
+                .chain(
+                    self.storage_items
+                        .iter()
+                        .filter(|instance| use_storage && instance.item_id == row.id)
+                        .map(|instance| instance.uid),
+                )
+                .collect();
+            uids.sort_unstable();
+            for uid in uids.into_iter().take(row.count as usize) {
+                if self.player.inventory.remove_carried(uid).is_none() {
+                    self.storage_items.retain(|instance| instance.uid != uid);
+                }
+            }
+        }
+    }
+
+    /// 보관함이 있는 장소에 서 있는지.
+    fn at_storage_location(&self) -> bool {
+        self.world
+            .storage_location()
+            .is_some_and(|def| def.id == self.location)
+    }
+
+    /// 보관함에 한 칸이라도 남았는지. 보관함이 없으면 거짓이다.
+    fn storage_has_room(&self) -> bool {
+        let Some(location) = self.world.storage_location() else {
+            return false;
+        };
+        let Some(storage) = &location.storage else {
+            return false;
+        };
+        let count = u32::try_from(self.storage_items.len()).unwrap_or(u32::MAX);
+        count < storage.capacity
+    }
+
+    /// 보관함 표시. 보관 장소가 아니면 `None`.
+    fn storage_view(&self, can_act: bool) -> Option<StorageView> {
+        let location = self.world.storage_location()?;
+        if location.id != self.location {
+            return None;
+        }
+        let storage = location.storage.as_ref()?;
+        let carried = u32::try_from(self.player.inventory.carried_len()).unwrap_or(u32::MAX);
+        let limit = self.player.inventory.carry_limit(&self.items);
+        let can_take = can_act && carried < limit;
+        let items = group_instances(&self.storage_items)
+            .into_iter()
+            .map(|(instance, count)| {
+                let def = self.items.get(&instance.item_id);
+                StoredItemView {
+                    uid: instance.uid,
+                    count,
+                    item_id: instance.item_id.clone(),
+                    name: def.map_or_else(
+                        || instance.item_id.clone(),
+                        |definition| definition.name.clone(),
+                    ),
+                    durability: def
+                        .filter(|definition| definition.has_durability())
+                        .map(|_| instance.durability),
+                    max_durability: def
+                        .filter(|definition| definition.has_durability())
+                        .map(|definition| definition.max_durability),
+                    can_take,
+                }
+            })
+            .collect();
+        Some(StorageView {
+            name: storage.name.clone(),
+            capacity: storage.capacity,
+            count: u32::try_from(self.storage_items.len()).unwrap_or(u32::MAX),
+            cash_krw: self.stored_cash_krw,
+            items,
+        })
     }
 
     /// 들고 있는 특정 아이템의 개수. 착용한 물건은 세지 않는다.
@@ -1364,7 +1780,59 @@ fn skill_label(id: &str) -> &str {
         "farming" => "농업",
         "repair" => "수리",
         "nursing" => "간호",
+        "cooking" => "요리",
         _ => id,
+    }
+}
+
+/// 같은 물건(같은 id·같은 내구도)을 한 줄로 묶는다. 처음 나온 순서를 지키고,
+/// 대표 인스턴스는 가장 낮은 uid다. 소지 한도 계산과는 관계없는 표시용 묶음이다.
+fn group_instances(
+    instances: &[crate::item::ItemInstance],
+) -> Vec<(&crate::item::ItemInstance, u32)> {
+    let mut groups: Vec<(&crate::item::ItemInstance, u32)> = Vec::new();
+    for instance in instances {
+        if let Some(group) = groups.iter_mut().find(|(first, _)| {
+            first.item_id == instance.item_id && first.durability == instance.durability
+        }) {
+            group.1 += 1;
+            if instance.uid < group.0.uid {
+                group.0 = instance;
+            }
+        } else {
+            groups.push((instance, 1));
+        }
+    }
+    groups
+}
+
+/// 금액을 쉼표로 묶는다. 예: 10000 → `10,000`.
+fn format_krw(amount: i64) -> String {
+    let digits = amount.unsigned_abs().to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (idx, ch) in digits.chars().rev().enumerate() {
+        if idx > 0 && idx % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    grouped.chars().rev().collect()
+}
+
+/// 목적격 조사. 받침이 있으면 `을`, 없으면 `를`.
+fn object_particle(name: &str) -> &'static str {
+    let Some(last) = name.chars().last() else {
+        return "을(를)";
+    };
+    let code = last as u32;
+    // 한글 음절 범위에서만 받침을 본다.
+    if !(0xAC00..=0xD7A3).contains(&code) {
+        return "을(를)";
+    }
+    if (code - 0xAC00).is_multiple_of(28) {
+        "를"
+    } else {
+        "을"
     }
 }
 
@@ -1407,6 +1875,8 @@ pub struct GameView {
     pub equipped: Vec<SlotView>,
     /// 들고 있는 물건들.
     pub carried: Vec<ItemView>,
+    /// 집 보관함. 보관 장소가 아니면 `null`이다.
+    pub storage: Option<StorageView>,
     pub latest_events: Vec<LogView>,
     pub latest_changes: Vec<ChangeView>,
     pub log: Vec<LogView>,
@@ -1503,6 +1973,10 @@ pub struct ActionView {
     pub open: bool,
     /// 닫혀 있을 때 보여 줄 코어 안내 문구. 열려 있으면 `null`이다.
     pub closed_reason: Option<String>,
+    /// 재료 부족·가방 자리 같은 잠금 사유. 잠기지 않으면 `null`이다.
+    pub blocked_reason: Option<String>,
+    /// 재료 안내 문구. 재료가 없으면 `null`이다.
+    pub ingredients_text: Option<String>,
     pub base_minutes: u32,
     pub estimated_minutes: u32,
     pub success_chance: i32,
@@ -1529,7 +2003,10 @@ pub struct SlotView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemView {
+    /// 묶음의 대표 uid(가장 낮은 것). 착용·보관은 이 물건에 적용된다.
     pub uid: u64,
+    /// 같은 물건(같은 id·같은 내구도)을 묶은 개수. 한 칸씩 차지하는 것은 그대로다.
+    pub count: u32,
     pub item_id: String,
     pub name: String,
     /// 착용 슬롯. 슬롯이 없는 물건은 `null`이다.
@@ -1539,6 +2016,34 @@ pub struct ItemView {
     pub durability: Option<u32>,
     pub max_durability: Option<u32>,
     pub can_equip: bool,
+    pub can_store: bool,
+}
+
+/// 집 보관함 표시.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageView {
+    pub name: String,
+    pub capacity: u32,
+    pub count: u32,
+    pub cash_krw: i64,
+    pub items: Vec<StoredItemView>,
+}
+
+/// 보관함에 둔 물건 하나의 표시 상태.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredItemView {
+    /// 묶음의 대표 uid(가장 낮은 것). 꺼내기는 이 물건에 적용된다.
+    pub uid: u64,
+    /// 같은 물건을 묶은 개수.
+    pub count: u32,
+    pub item_id: String,
+    pub name: String,
+    /// 내구도가 있는 물건만 값이 있다.
+    pub durability: Option<u32>,
+    pub max_durability: Option<u32>,
+    pub can_take: bool,
 }
 
 /// 직전 명령으로 바뀐 항목 하나.
@@ -2550,8 +3055,17 @@ mod tests {
             view.carried
                 .iter()
                 .filter(|item| item.item_id == "cap_b")
-                .count(),
+                .map(|item| item.count)
+                .sum::<u32>(),
             5
+        );
+        // 같은 물건은 한 줄로 묶여 보인다.
+        assert_eq!(
+            view.carried
+                .iter()
+                .filter(|item| item.item_id == "cap_b")
+                .count(),
+            1
         );
         assert!(
             session
@@ -2727,35 +3241,48 @@ mod tests {
     }
 
     #[test]
-    fn cooking_consumes_one_fish_and_applies_the_table_hunger() {
+    fn cooking_consumes_ingredients_and_applies_the_table_hunger() {
         let mut session = session(33);
         session.location = "home".to_string();
         session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
-        let uid = session.player.inventory.add_carried("rockfish", 0);
-        force_action(&mut session, "cook_rockfish", 100);
+        session.minutes_until_weather_change = 10_000;
+        session.player.vitals.hunger = 90;
+        let fish = session.player.inventory.add_carried("rockfish", 0);
+        let rice = session.player.inventory.add_carried("instant_rice", 0);
+        force_action(&mut session, "cook_rockfish_grill", 100);
         let hunger = session.player.vitals.hunger;
+        let cooking = session.player.skill("cooking");
 
-        let view = session.perform_action("cook_rockfish").unwrap();
-        assert_eq!(session.player.vitals.hunger, hunger - 18);
-        assert!(session.player.inventory.carried_instance(uid).is_none());
+        let view = session.perform_action("cook_rockfish_grill").unwrap();
+        assert_eq!(session.player.vitals.hunger, hunger - 28);
+        assert_eq!(session.player.skill("cooking"), cooking + 1);
+        assert!(session.player.inventory.carried_instance(fish).is_none());
+        assert!(session.player.inventory.carried_instance(rice).is_none());
         assert!(
             !view
                 .actions
                 .iter()
-                .any(|action| action.id == "cook_rockfish")
+                .any(|action| action.id == "cook_rockfish_grill")
         );
     }
 
     #[test]
-    fn a_failed_cook_does_not_consume_the_fish() {
+    fn a_failed_cook_still_consumes_the_ingredients() {
         let mut session = session(34);
         session.location = "home".to_string();
         session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
-        let uid = session.player.inventory.add_carried("rockfish", 0);
-        force_action(&mut session, "cook_rockfish", 0);
+        session.minutes_until_weather_change = 10_000;
+        let fish = session.player.inventory.add_carried("rockfish", 0);
+        let rice = session.player.inventory.add_carried("instant_rice", 0);
+        force_action(&mut session, "cook_rockfish_grill", 0);
+        let hunger = session.player.vitals.hunger;
+        let cooking = session.player.skill("cooking");
 
-        session.perform_action("cook_rockfish").unwrap();
-        assert!(session.player.inventory.carried_instance(uid).is_some());
+        session.perform_action("cook_rockfish_grill").unwrap();
+        assert!(session.player.inventory.carried_instance(fish).is_none());
+        assert!(session.player.inventory.carried_instance(rice).is_none());
+        assert_eq!(session.player.vitals.hunger, hunger - 14);
+        assert_eq!(session.player.skill("cooking"), cooking);
     }
 
     #[test]
@@ -2763,10 +3290,11 @@ mod tests {
         let mut session = session(35);
         session.location = "auction_house".to_string();
         session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
-        session.player.inventory.add_carried("rockfish", 0);
-        force_action(&mut session, "cook_rockfish", 100);
+        session.player.inventory.add_carried("ramyeon", 0);
+        session.player.inventory.add_carried("eggs", 0);
+        force_action(&mut session, "cook_ramyeon", 100);
 
-        let error = session.perform_action("cook_rockfish").unwrap_err();
+        let error = session.perform_action("cook_ramyeon").unwrap_err();
         assert!(matches!(error, SessionError::ActionUnavailable { .. }));
         assert_eq!(session.turn, 0);
     }
@@ -2865,5 +3393,632 @@ mod tests {
 
         session.perform_action("unload_catch").unwrap();
         assert_eq!(session.turn, 1);
+    }
+
+    // ── Phase 6: 요리·장보기·집 보관함 ────────────────────────────────
+
+    #[test]
+    fn starter_knows_a_little_cooking() {
+        let session = session(61);
+        assert_eq!(session.player.skill("cooking"), 1);
+        assert_eq!(skill_label("cooking"), "요리");
+        // 옛날 세이브처럼 기술이 없으면 0으로 읽는다.
+        let mut bare = Player::starter();
+        bare.skills.remove("cooking");
+        assert_eq!(bare.skill("cooking"), 0);
+    }
+
+    #[test]
+    fn buying_grants_the_item_inside_hours_and_closes_outside() {
+        let mut session = session(62);
+        session.location = "nonghyup_mart".to_string();
+        session.minutes_until_weather_change = 10_000;
+
+        session.clock = GameDateTime::new(2007, 3, 1, 8, 0).unwrap();
+        let money = session.player.money_krw;
+        let view = session.perform_action("buy_ramyeon").unwrap();
+        assert_eq!(session.player.money_krw, money - 700);
+        assert!(view.carried.iter().any(|item| item.item_id == "ramyeon"));
+
+        for hour in [7u32, 18u32] {
+            session.clock = GameDateTime::new(2007, 3, 1, hour, 0).unwrap();
+            let clock = session.clock;
+            let turn = session.turn;
+            let money = session.player.money_krw;
+            let carried = session.player.inventory.carried_len();
+            let error = session.perform_action("buy_ramyeon").unwrap_err();
+            assert!(
+                matches!(error, SessionError::ActionClosed { .. }),
+                "{hour}시"
+            );
+            assert_eq!(session.clock, clock);
+            assert_eq!(session.turn, turn);
+            assert_eq!(session.player.money_krw, money);
+            assert_eq!(session.player.inventory.carried_len(), carried);
+        }
+    }
+
+    #[test]
+    fn buying_with_a_full_bag_is_blocked_without_spending() {
+        let mut session = session(63);
+        session.location = "nonghyup_mart".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        session.minutes_until_weather_change = 10_000;
+        let limit = session.player.inventory.carry_limit(&session.items);
+        while u32::try_from(session.player.inventory.carried_len()).unwrap_or(u32::MAX) < limit {
+            session.player.inventory.add_carried("ramyeon", 0);
+        }
+
+        let view = session.view();
+        let buy = view
+            .actions
+            .iter()
+            .find(|action| action.id == "buy_ramyeon")
+            .expect("장보기 선택지가 보인다");
+        assert_eq!(buy.blocked_reason.as_deref(), Some(BLOCKED_BAG_FULL));
+
+        let clock = session.clock;
+        let turn = session.turn;
+        let money = session.player.money_krw;
+        let error = session.perform_action("buy_ramyeon").unwrap_err();
+        assert!(matches!(error, SessionError::NoRoomInBag { .. }));
+        assert_eq!(session.clock, clock);
+        assert_eq!(session.turn, turn);
+        assert_eq!(session.player.money_krw, money);
+    }
+
+    #[test]
+    fn unpaid_grants_still_leave_leftovers_with_a_full_bag() {
+        // 유료 차단 규칙이 낚시 같은 무료 행동의 두고 오기 규칙을 바꾸지 않는다.
+        let mut session = forced_fishing_session(64, 100);
+        let limit = session.player.inventory.carry_limit(&session.items);
+        while u32::try_from(session.player.inventory.carried_len()).unwrap_or(u32::MAX) < limit {
+            session.player.inventory.add_carried("ramyeon", 0);
+        }
+        let carried = session.player.inventory.carried_len();
+        session.perform_action("shore_fishing").unwrap();
+        assert_eq!(session.player.inventory.carried_len(), carried);
+        assert!(
+            session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("두고 왔다"))
+        );
+    }
+
+    #[test]
+    fn recipes_match_the_spec_table_on_success_and_failure() {
+        // (id, 성공 허기, 실패 허기, 성공 스트레스, 성공 체온, 기술 +1 여부)
+        let table = [
+            ("cook_ramyeon", -20, -10, -2, 1, false),
+            ("cook_egg_rice", -18, -9, -2, 0, false),
+            ("cook_bean_sprout_gukbap", -26, -13, -3, 2, true),
+            ("cook_kimchi_stew", -34, -17, -5, 2, true),
+            ("cook_halfbeak_grill", -22, -11, -3, 1, true),
+            ("cook_halfbeak_stew", -30, -15, -4, 2, true),
+            ("cook_rockfish_grill", -28, -14, -3, 1, true),
+            ("cook_rockfish_stew", -36, -18, -4, 2, true),
+            ("cook_black_rockfish_grill", -35, -17, -4, 1, true),
+            ("cook_black_rockfish_stew", -42, -21, -5, 2, true),
+            ("cook_black_sea_bream_grill", -35, -17, -8, 1, true),
+            ("cook_black_sea_bream_stew", -42, -21, -10, 2, true),
+        ];
+        for (id, hunger_s, hunger_f, stress_s, temp_s, gains_skill) in table {
+            // 성공
+            let mut ok = session(65);
+            ok.location = "home".to_string();
+            ok.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+            ok.minutes_until_weather_change = 10_000;
+            ok.player.vitals.hunger = 90;
+            ok.player.vitals.stress = 50;
+            ok.player.vitals.temperature = 40;
+            let def = ok
+                .actions
+                .iter()
+                .find(|action| action.id == id)
+                .cloned()
+                .unwrap_or_else(|| panic!("레시피 누락: {id}"));
+            for row in &def.ingredients {
+                for _ in 0..row.count {
+                    ok.player.inventory.add_carried(&row.id, 0);
+                }
+            }
+            force_action(&mut ok, id, 100);
+            let hunger = ok.player.vitals.hunger;
+            let stress = ok.player.vitals.stress;
+            let temp = ok.player.vitals.temperature;
+            let cooking = ok.player.skill("cooking");
+            ok.perform_action(id).unwrap();
+            assert_eq!(ok.player.vitals.hunger, hunger + hunger_s, "{id} 성공 허기");
+            assert_eq!(
+                ok.player.vitals.stress,
+                stress + stress_s,
+                "{id} 성공 스트레스"
+            );
+            assert_eq!(
+                ok.player.vitals.temperature,
+                temp + temp_s,
+                "{id} 성공 체온"
+            );
+            assert_eq!(
+                ok.player.skill("cooking"),
+                cooking + i32::from(gains_skill),
+                "{id} 기술"
+            );
+            for row in &def.ingredients {
+                assert_eq!(ok.carried_count(&row.id), 0, "{id} 재료 소모");
+            }
+
+            // 실패: 재료는 쓰고 허기는 절반, 스트레스는 +2, 체온·기술 없음
+            let mut ng = session(66);
+            ng.location = "home".to_string();
+            ng.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+            ng.minutes_until_weather_change = 10_000;
+            ng.player.vitals.hunger = 90;
+            ng.player.vitals.stress = 50;
+            ng.player.vitals.temperature = 40;
+            for row in &def.ingredients {
+                for _ in 0..row.count {
+                    ng.player.inventory.add_carried(&row.id, 0);
+                }
+            }
+            force_action(&mut ng, id, 0);
+            let hunger = ng.player.vitals.hunger;
+            let stress = ng.player.vitals.stress;
+            let temp = ng.player.vitals.temperature;
+            let cooking = ng.player.skill("cooking");
+            ng.perform_action(id).unwrap();
+            assert_eq!(ng.player.vitals.hunger, hunger + hunger_f, "{id} 실패 허기");
+            assert_eq!(ng.player.vitals.stress, stress + 2, "{id} 실패 스트레스");
+            assert_eq!(ng.player.vitals.temperature, temp, "{id} 실패 체온");
+            assert_eq!(ng.player.skill("cooking"), cooking, "{id} 실패 기술");
+            for row in &def.ingredients {
+                assert_eq!(ng.carried_count(&row.id), 0, "{id} 실패 소모");
+            }
+        }
+    }
+
+    #[test]
+    fn ingredients_split_across_bag_and_storage_consume_lowest_uid_first() {
+        let mut first = session(67);
+        first.location = "home".to_string();
+        first.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        first.minutes_until_weather_change = 10_000;
+        // 가방에 계란 하나(uid 낮음), 보관함에 계란 하나(uid 높음)를 둔다.
+        let bag_egg = first.player.inventory.add_carried("eggs", 0);
+        let stored_egg = first.player.inventory.add_carried("eggs", 0);
+        first.store_item(stored_egg).unwrap();
+        let rice = first.player.inventory.add_carried("instant_rice", 0);
+        assert!(bag_egg < stored_egg);
+        force_action(&mut first, "cook_egg_rice", 100);
+
+        first.perform_action("cook_egg_rice").unwrap();
+        // 낮은 uid(가방)부터 쓴다.
+        assert!(first.player.inventory.carried_instance(bag_egg).is_none());
+        assert!(
+            first.storage_items.iter().any(|row| row.uid == stored_egg),
+            "높은 uid는 남는다"
+        );
+        assert!(first.player.inventory.carried_instance(rice).is_none());
+
+        // 반대로 보관함 uid가 더 낮으면 보관함에서 먼저 쓴다.
+        let mut second = session(68);
+        second.location = "home".to_string();
+        second.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        second.minutes_until_weather_change = 10_000;
+        let low = second.player.inventory.add_carried("eggs", 0);
+        second.store_item(low).unwrap();
+        let high = second.player.inventory.add_carried("eggs", 0);
+        second.player.inventory.add_carried("instant_rice", 0);
+        force_action(&mut second, "cook_egg_rice", 100);
+        second.perform_action("cook_egg_rice").unwrap();
+        assert!(
+            !second.storage_items.iter().any(|row| row.uid == low),
+            "낮은 uid(보관함)부터 쓴다"
+        );
+        assert!(second.player.inventory.carried_instance(high).is_some());
+    }
+
+    #[test]
+    fn storage_ingredients_do_not_count_away_from_home() {
+        let mut session = session(69);
+        session.location = "home".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        session.minutes_until_weather_change = 10_000;
+        let egg = session.player.inventory.add_carried("eggs", 0);
+        session.store_item(egg).unwrap();
+        // 집에서는 보관함 계란이 보인다.
+        assert_eq!(session.ingredient_available("eggs"), 1);
+        // 집을 떠나면 안 보인다.
+        session.location = "neighbor_house".to_string();
+        assert_eq!(session.ingredient_available("eggs"), 0);
+    }
+
+    #[test]
+    fn ingredients_away_from_home_never_touch_storage() {
+        let mut session = session(71);
+        session.location = "home".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        session.minutes_until_weather_change = 10_000;
+        // 보관함 계란이 가방 계란보다 uid가 낮다.
+        let stored = session.player.inventory.add_carried("eggs", 0);
+        session.store_item(stored).unwrap();
+        let carried = session.player.inventory.add_carried("eggs", 0);
+        session.player.inventory.add_carried("instant_rice", 0);
+        // 같은 레시피를 집 밖에서 하는 행동으로 바꾼다.
+        let mut def = force_action(&mut session, "cook_egg_rice", 100);
+        def.location_id = "neighbor_house".to_string();
+        session.actions = vec![def];
+        session.location = "neighbor_house".to_string();
+
+        session.perform_action("cook_egg_rice").unwrap();
+        assert!(
+            session.storage_items.iter().any(|row| row.uid == stored),
+            "집 밖에서는 보관함 재료를 쓰지 않는다"
+        );
+        assert!(session.player.inventory.carried_instance(carried).is_none());
+    }
+
+    #[test]
+    fn fish_variants_hide_without_the_fish_and_show_with_it() {
+        let mut session = session(70);
+        session.location = "home".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        // 생선 없이 밥만 있으면 생선 요리는 안 보인다.
+        session.player.inventory.add_carried("instant_rice", 0);
+        let view = session.view();
+        assert!(
+            !view
+                .actions
+                .iter()
+                .any(|action| action.id.contains("halfbeak")),
+            "핵심 재료 없이는 목록에서 빠진다"
+        );
+        // 생선이 가방에 들어오면 보인다.
+        session.player.inventory.add_carried("halfbeak", 0);
+        let view = session.view();
+        assert!(
+            view.actions
+                .iter()
+                .any(|action| action.id == "cook_halfbeak_grill")
+        );
+        assert!(
+            view.actions
+                .iter()
+                .any(|action| action.id == "cook_halfbeak_stew")
+        );
+        // 다른 생선 요리는 안 보인다.
+        assert!(
+            !view
+                .actions
+                .iter()
+                .any(|action| action.id == "cook_rockfish_grill")
+        );
+        // 생선을 보관함에 넣어도 보인다.
+        let fish = session
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .find(|row| row.item_id == "halfbeak")
+            .unwrap()
+            .uid;
+        session.store_item(fish).unwrap();
+        let view = session.view();
+        assert!(
+            view.actions
+                .iter()
+                .any(|action| action.id == "cook_halfbeak_grill")
+        );
+    }
+
+    #[test]
+    fn non_key_shortage_locks_with_a_blocked_reason_and_rejects() {
+        let mut session = session(71);
+        session.location = "home".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        // 라면 끓이기는 핵심 재료가 없어 늘 보인다.
+        let view = session.view();
+        let ramyeon = view
+            .actions
+            .iter()
+            .find(|action| action.id == "cook_ramyeon")
+            .expect("비빔 없는 라면도 목록에 있다");
+        assert_eq!(
+            ramyeon.ingredients_text.as_deref(),
+            Some("재료: 라면 1, 계란 1")
+        );
+        let blocked = ramyeon.blocked_reason.as_deref().expect("잠금 사유");
+        assert!(blocked.starts_with("재료가 모자란다:"), "{blocked}");
+        assert!(blocked.contains("라면"), "{blocked}");
+
+        let clock = session.clock;
+        let turn = session.turn;
+        let error = session.perform_action("cook_ramyeon").unwrap_err();
+        assert!(matches!(error, SessionError::MissingIngredients { .. }));
+        assert_eq!(session.clock, clock);
+        assert_eq!(session.turn, turn);
+
+        // 재료가 다 모이면 잠금이 풀린다.
+        session.player.inventory.add_carried("ramyeon", 0);
+        session.player.inventory.add_carried("eggs", 0);
+        let view = session.view();
+        let ramyeon = view
+            .actions
+            .iter()
+            .find(|action| action.id == "cook_ramyeon")
+            .unwrap();
+        assert_eq!(ramyeon.blocked_reason, None);
+    }
+
+    #[test]
+    fn grill_without_rice_is_listed_but_locked() {
+        let mut session = session(72);
+        session.location = "home".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        session.player.inventory.add_carried("rockfish", 0);
+        let view = session.view();
+        let grill = view
+            .actions
+            .iter()
+            .find(|action| action.id == "cook_rockfish_grill")
+            .expect("생선이 있으면 구이는 보인다");
+        assert_eq!(
+            grill.ingredients_text.as_deref(),
+            Some("재료: 볼락 1, 즉석밥 1")
+        );
+        assert!(
+            grill
+                .blocked_reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("즉석밥")),
+            "밥이 모자라 잠긴다: {:?}",
+            grill.blocked_reason
+        );
+    }
+
+    #[test]
+    fn store_and_take_move_items_and_take_one_minute() {
+        let mut session = session(73);
+        session.location = "home".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        session.minutes_until_weather_change = 10_000;
+        let uid = session
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .find(|row| row.item_id == "wool_cap")
+            .unwrap()
+            .uid;
+
+        let clock = session.clock;
+        let view = session.store_item(uid).unwrap();
+        assert_eq!(session.turn, 1);
+        assert_eq!(view.time_text, "10:01");
+        assert!(session.player.inventory.carried_instance(uid).is_none());
+        assert_eq!(session.storage_items.len(), 1);
+        let storage = view.storage.expect("집에서는 보관함이 보인다");
+        assert_eq!(storage.name, "집 보관함");
+        assert_eq!(storage.capacity, 20);
+        assert_eq!(storage.count, 1);
+        assert_eq!(storage.cash_krw, 0);
+        assert!(
+            session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("집 보관함에 넣었다"))
+        );
+
+        let view = session.take_item(uid).unwrap();
+        assert_eq!(session.turn, 2);
+        assert_eq!(view.time_text, "10:02");
+        assert!(session.player.inventory.carried_instance(uid).is_some());
+        assert!(session.storage_items.is_empty());
+        assert!(clock < session.clock);
+    }
+
+    #[test]
+    fn storage_commands_reject_invalid_requests_without_time() {
+        let mut session = session(74);
+        session.location = "home".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        session.minutes_until_weather_change = 10_000;
+
+        // 착용한 물건은 넣을 수 없다.
+        let worn = session
+            .player
+            .inventory
+            .equipped_uid(crate::item::ItemSlot::Top)
+            .unwrap();
+        let clock = session.clock;
+        assert!(matches!(
+            session.store_item(worn),
+            Err(SessionError::CannotStoreWorn)
+        ));
+        assert_eq!(session.clock, clock);
+        assert_eq!(session.turn, 0);
+
+        // 보관함 가득 참
+        for _ in 0..20 {
+            let uid = session.player.inventory.add_carried("ramyeon", 0);
+            session.player.inventory.remove_carried(uid);
+            session.storage_items.push(crate::item::ItemInstance {
+                uid,
+                item_id: "ramyeon".to_string(),
+                durability: 0,
+            });
+        }
+        let extra = session.player.inventory.add_carried("ramyeon", 0);
+        assert!(matches!(
+            session.store_item(extra),
+            Err(SessionError::StorageFull { .. })
+        ));
+        assert_eq!(session.turn, 0);
+        session.storage_items.clear();
+
+        // 가방 가득 참
+        let limit = session.player.inventory.carry_limit(&session.items);
+        while u32::try_from(session.player.inventory.carried_len()).unwrap_or(u32::MAX) < limit {
+            session.player.inventory.add_carried("ramyeon", 0);
+        }
+        let stored = {
+            let uid = session.player.inventory.add_carried("tofu", 0);
+            session.player.inventory.remove_carried(uid);
+            session.storage_items.push(crate::item::ItemInstance {
+                uid,
+                item_id: "tofu".to_string(),
+                durability: 0,
+            });
+            uid
+        };
+        // 가방이 가득 찼으니 꺼내기가 거부된다.
+        assert!(matches!(
+            session.take_item(stored),
+            Err(SessionError::CarryFull { .. })
+        ));
+        assert_eq!(session.turn, 0);
+        let view = session.view();
+        assert!(
+            view.storage
+                .as_ref()
+                .is_some_and(|storage| storage.items.iter().all(|row| !row.can_take))
+        );
+        // 가방이 가득 차도 보관함에 자리가 있으면 넣기는 된다.
+        assert!(view.carried.iter().all(|row| row.can_store));
+
+        // 집이 아니면 거부된다.
+        session.location = "neighbor_house".to_string();
+        assert!(matches!(
+            session.store_item(extra),
+            Err(SessionError::NotAtStorage)
+        ));
+        assert!(matches!(
+            session.take_item(stored),
+            Err(SessionError::NotAtStorage)
+        ));
+        assert!(matches!(
+            session.stash_cash(1000),
+            Err(SessionError::NotAtStorage)
+        ));
+        assert!(matches!(
+            session.withdraw_cash(1000),
+            Err(SessionError::NotAtStorage)
+        ));
+        assert!(session.view().storage.is_none(), "집 밖에서는 안 보인다");
+    }
+
+    #[test]
+    fn stash_and_withdraw_move_cash_and_take_one_minute() {
+        let mut session = session(75);
+        session.location = "home".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        session.minutes_until_weather_change = 10_000;
+
+        let view = session.stash_cash(10_000).unwrap();
+        assert_eq!(session.player.money_krw, 20_000);
+        assert_eq!(session.stored_cash_krw, 10_000);
+        assert_eq!(view.time_text, "10:01");
+        assert!(
+            view.latest_changes
+                .iter()
+                .any(|change| change.label == "소지금" && change.value == "-10,000원")
+        );
+        assert!(
+            session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("10,000원을 넣었다"))
+        );
+
+        let view = session.withdraw_cash(5_000).unwrap();
+        assert_eq!(session.player.money_krw, 25_000);
+        assert_eq!(session.stored_cash_krw, 5_000);
+        assert_eq!(view.time_text, "10:02");
+        assert!(
+            view.latest_changes
+                .iter()
+                .any(|change| change.label == "소지금" && change.value == "+5,000원")
+        );
+
+        // 0원과 잔액 초과는 거부된다.
+        for amount in [0, -100, 100_000] {
+            let clock = session.clock;
+            let turn = session.turn;
+            assert!(session.stash_cash(amount).is_err(), "{amount}원 넣기");
+            assert_eq!(session.clock, clock);
+            assert_eq!(session.turn, turn);
+        }
+        for amount in [0, -50, 100_000] {
+            let clock = session.clock;
+            assert!(session.withdraw_cash(amount).is_err(), "{amount}원 찾기");
+            assert_eq!(session.clock, clock);
+        }
+        assert_eq!(session.player.money_krw, 25_000);
+        assert_eq!(session.stored_cash_krw, 5_000);
+    }
+
+    #[test]
+    fn storage_commands_are_refused_when_hospitalized_or_dead() {
+        let mut session = session(76);
+        session.location = "home".to_string();
+        let carried = session.player.inventory.carried()[0].uid;
+        session.status = GameStatus::Hospitalized;
+        assert!(matches!(
+            session.store_item(carried),
+            Err(SessionError::Hospitalized)
+        ));
+        assert!(matches!(
+            session.take_item(1),
+            Err(SessionError::Hospitalized)
+        ));
+        assert!(matches!(
+            session.stash_cash(100),
+            Err(SessionError::Hospitalized)
+        ));
+        assert!(matches!(
+            session.withdraw_cash(100),
+            Err(SessionError::Hospitalized)
+        ));
+        session.status = GameStatus::Deceased;
+        assert!(matches!(
+            session.store_item(carried),
+            Err(SessionError::Deceased)
+        ));
+        assert!(matches!(
+            session.withdraw_cash(100),
+            Err(SessionError::Deceased)
+        ));
+        assert_eq!(session.turn, 0);
+    }
+
+    #[test]
+    fn same_seed_replays_cooking_and_storage_commands() {
+        let script = |session: &mut GameSession| {
+            session.location = "nonghyup_mart".to_string();
+            session.clock = GameDateTime::new(2007, 3, 1, 9, 0).unwrap();
+            session.perform_action("buy_ramyeon").unwrap();
+            session.perform_action("buy_eggs").unwrap();
+            session.location = "home".to_string();
+            let egg = session
+                .player
+                .inventory
+                .carried()
+                .iter()
+                .find(|row| row.item_id == "eggs")
+                .unwrap()
+                .uid;
+            session.store_item(egg).unwrap();
+            session.stash_cash(5_000).unwrap();
+            session.perform_action("cook_ramyeon").unwrap();
+            session.withdraw_cash(2_000).unwrap();
+        };
+        let mut a = session(77);
+        let mut b = session(77);
+        script(&mut a);
+        script(&mut b);
+        assert_eq!(json(&a.view()), json(&b.view()));
+        assert_eq!(a.stored_cash_krw, b.stored_cash_krw);
+        assert_eq!(a.storage_items, b.storage_items);
     }
 }

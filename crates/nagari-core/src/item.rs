@@ -293,6 +293,11 @@ impl Inventory {
         self.carried.len()
     }
 
+    /// 다음에 매길 uid. 보관함 검증에 쓴다.
+    pub(crate) fn next_uid(&self) -> u64 {
+        self.next_uid
+    }
+
     /// 슬롯에 착용한 물건.
     pub fn equipped(&self, slot: ItemSlot) -> Option<&ItemInstance> {
         self.equipped[slot.index()].as_ref()

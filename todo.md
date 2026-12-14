@@ -2,4 +2,4 @@
 
 > 의사결정자가 지금 판단·승인·확인해야 할 필수 항목만 남긴다. 처리된 항목은 삭제한다.
 
-- [ ] Phase 6 명세(`phase/phase-6/spec.md`, `tasks.md`) 검토·승인. 작성 후 요청한다.
+- [ ] Phase 7 명세(`phase/phase-7/spec.md`, `tasks.md`) 검토·승인. 작성 후 요청한다.

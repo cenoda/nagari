@@ -61,6 +61,22 @@
               <span id="carry-count" class="carry-count"></span>
             </h2>
             <ul id="carried" class="carried"></ul>
+            <h2 id="storage-heading" class="choices-heading" hidden>집 보관함</h2>
+            <ul id="stored" class="carried" hidden></ul>
+            <div id="storage-cash" class="storage-cash" hidden>
+              <span id="storage-cash-text" class="storage-cash-text"></span>
+              <input
+                id="storage-cash-input"
+                class="storage-cash-input"
+                type="number"
+                step="1"
+                min="1"
+                inputmode="numeric"
+                aria-label="보관함에 넣거나 꺼낼 금액"
+              />
+              <button id="stash-cash-button" type="button" class="item-button">넣기</button>
+              <button id="withdraw-cash-button" type="button" class="item-button">꺼내기</button>
+            </div>
             <h2 id="unequip-heading" class="choices-heading">벗기</h2>
             <ul id="unequip" class="unequip"></ul>
           </section>

@@ -83,6 +83,8 @@ export interface ActionView {
   canAfford: boolean;
   open: boolean;
   closedReason: string | null;
+  blockedReason: string | null;
+  ingredientsText: string | null;
   baseMinutes: number;
   estimatedMinutes: number;
   successChance: number;
@@ -101,6 +103,7 @@ export interface SlotView {
 
 export interface ItemView {
   uid: number;
+  count: number;
   itemId: string;
   name: string;
   slot: ItemSlot | null;
@@ -108,6 +111,25 @@ export interface ItemView {
   durability: number | null;
   maxDurability: number | null;
   canEquip: boolean;
+  canStore: boolean;
+}
+
+export interface StoredItemView {
+  uid: number;
+  count: number;
+  itemId: string;
+  name: string;
+  durability: number | null;
+  maxDurability: number | null;
+  canTake: boolean;
+}
+
+export interface StorageView {
+  name: string;
+  capacity: number;
+  count: number;
+  cashKrw: number;
+  items: StoredItemView[];
 }
 
 export interface ChangeView {
@@ -142,6 +164,7 @@ export interface GameView {
   carryLimit: number;
   equipped: SlotView[];
   carried: ItemView[];
+  storage: StorageView | null;
   latestEvents: LogView[];
   latestChanges: ChangeView[];
   log: LogView[];

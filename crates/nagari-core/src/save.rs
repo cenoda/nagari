@@ -7,7 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::content::Content;
-use crate::item::{ITEM_SLOTS, ItemSlot};
+use crate::item::{ITEM_SLOTS, ItemInstance, ItemSlot};
 use crate::player::Player;
 use crate::rng::{CoreRng, RngState};
 use crate::session::{ChangeView, GameSession, GameStatus, LogEntry};
@@ -52,6 +52,12 @@ pub struct SaveState {
     pub(crate) underwear_tick: u32,
     pub(crate) underwear_uid: Option<u64>,
     pub(crate) walking_outdoors: bool,
+    /// 집 보관함에 둔 물건들. 옛날 세이브에는 없어 비어 있게 둔다.
+    #[serde(default)]
+    pub(crate) storage_items: Vec<ItemInstance>,
+    /// 보관함에 둔 돈. 옛날 세이브에는 없어 0으로 둔다.
+    #[serde(default)]
+    pub(crate) stored_cash_krw: i64,
 }
 
 /// 세이브 파일 전체 구조.
@@ -95,6 +101,12 @@ pub enum SaveError {
     InvalidEquippedSlot { item_id: String, slot: String },
     /// `underwear_uid`가 현재 착용 중인 속옷 인스턴스를 가리키지 않는다.
     InvalidUnderwearUid(u64),
+    /// 같은 uid가 둘 이상 있다.
+    DuplicateUid(u64),
+    /// 보관한 물건의 uid가 소지품 번호 범위를 벗어났다.
+    StoredUidOutOfRange(u64),
+    /// 보관함에 둔 돈이 음수다.
+    NegativeStoredCash(i64),
 }
 
 impl fmt::Display for SaveError {
@@ -124,6 +136,15 @@ impl fmt::Display for SaveError {
             }
             SaveError::InvalidUnderwearUid(uid) => {
                 write!(f, "세이브의 속옷 정보가 올바르지 않다: {uid}")
+            }
+            SaveError::DuplicateUid(uid) => {
+                write!(f, "세이브에 중복된 물건 번호가 있다: {uid}")
+            }
+            SaveError::StoredUidOutOfRange(uid) => {
+                write!(f, "보관한 물건의 번호가 올바르지 않다: {uid}")
+            }
+            SaveError::NegativeStoredCash(amount) => {
+                write!(f, "보관함에 둔 돈이 음수다: {amount}")
             }
         }
     }
@@ -195,6 +216,8 @@ impl GameSession {
                 underwear_tick: self.underwear_tick,
                 underwear_uid: self.underwear_uid,
                 walking_outdoors: self.walking_outdoors,
+                storage_items: self.storage_items.clone(),
+                stored_cash_krw: self.stored_cash_krw,
             },
         }
     }
@@ -238,6 +261,35 @@ impl GameSession {
                         item_id: instance.item_id.clone(),
                         slot: slot.key().to_string(),
                     });
+                }
+            }
+        }
+
+        for instance in &state.storage_items {
+            if content.items.get(&instance.item_id).is_none() {
+                return Err(SaveError::UnknownItem(instance.item_id.clone()));
+            }
+        }
+        if state.stored_cash_krw < 0 {
+            return Err(SaveError::NegativeStoredCash(state.stored_cash_krw));
+        }
+        let next_uid = state.player.inventory.next_uid();
+        for instance in &state.storage_items {
+            if instance.uid >= next_uid {
+                return Err(SaveError::StoredUidOutOfRange(instance.uid));
+            }
+        }
+        {
+            use std::collections::BTreeSet;
+            let mut seen = BTreeSet::new();
+            let carried = state.player.inventory.carried().iter().map(|row| row.uid);
+            let worn = ITEM_SLOTS
+                .into_iter()
+                .filter_map(|slot| state.player.inventory.equipped(slot).map(|row| row.uid));
+            let stored = state.storage_items.iter().map(|row| row.uid);
+            for uid in carried.chain(worn).chain(stored) {
+                if !seen.insert(uid) {
+                    return Err(SaveError::DuplicateUid(uid));
                 }
             }
         }
@@ -286,6 +338,8 @@ impl GameSession {
             underwear_tick: state.underwear_tick,
             underwear_uid: state.underwear_uid,
             walking_outdoors: state.walking_outdoors,
+            storage_items: state.storage_items,
+            stored_cash_krw: state.stored_cash_krw,
         })
     }
 }
@@ -647,5 +701,136 @@ mod tests {
             dead_loaded.perform_action("rest_at_home"),
             Err(SessionError::Deceased)
         ));
+    }
+
+    #[test]
+    fn storage_items_and_cash_round_trip() {
+        let content = load_content();
+        let mut session = GameSession::new(content.clone(), 606);
+        session.location = "home".to_string();
+        let cap = session
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .find(|row| row.item_id == "wool_cap")
+            .unwrap()
+            .uid;
+        session.store_item(cap).unwrap();
+        session.stash_cash(12_000).unwrap();
+
+        let json = session.to_save(6_060_000).to_json().unwrap();
+        let parsed = SaveFile::from_json(&json).unwrap();
+        assert_eq!(parsed.version, 1);
+        let loaded = GameSession::from_save(content, parsed).unwrap();
+        assert_eq!(loaded.view(), session.view());
+        assert_eq!(loaded.stored_cash_krw, 12_000);
+        assert_eq!(loaded.storage_items.len(), 1);
+        assert_eq!(loaded.storage_items[0].uid, cap);
+    }
+
+    #[test]
+    fn phase5_shaped_save_without_storage_loads_empty() {
+        let content = load_content();
+        let session = GameSession::new(content.clone(), 607);
+        let mut json_value: serde_json::Value =
+            serde_json::from_str(&session.to_save(607).to_json().unwrap()).unwrap();
+        // Phase 5 모양처럼 새 필드를 지운다. 버전은 그대로 1이다.
+        json_value["state"]
+            .as_object_mut()
+            .unwrap()
+            .remove("storage_items");
+        json_value["state"]
+            .as_object_mut()
+            .unwrap()
+            .remove("stored_cash_krw");
+        let json = serde_json::to_string(&json_value).unwrap();
+        let parsed = SaveFile::from_json(&json).unwrap();
+        let loaded = GameSession::from_save(content, parsed).unwrap();
+        assert!(loaded.storage_items.is_empty());
+        assert_eq!(loaded.stored_cash_krw, 0);
+        assert_eq!(loaded.view(), session.view());
+    }
+
+    #[test]
+    fn save_rejects_bad_storage_uids_cash_and_unknown_items() {
+        let content = load_content();
+        let session = GameSession::new(content.clone(), 608);
+        let valid = session.to_save(608);
+
+        // 가방과 보관함에 같은 uid
+        let mut duplicate = valid.clone();
+        let carried_uid = duplicate.state.player.inventory.carried()[0].uid;
+        duplicate
+            .state
+            .storage_items
+            .push(crate::item::ItemInstance {
+                uid: carried_uid,
+                item_id: "ramyeon".to_string(),
+                durability: 0,
+            });
+        assert!(matches!(
+            GameSession::from_save(content.clone(), duplicate),
+            Err(SaveError::DuplicateUid(_))
+        ));
+
+        // 보관함 uid가 다음 번호를 넘는다.
+        let mut out_of_range = valid.clone();
+        let next = out_of_range.state.player.inventory.next_uid();
+        out_of_range
+            .state
+            .storage_items
+            .push(crate::item::ItemInstance {
+                uid: next + 10,
+                item_id: "ramyeon".to_string(),
+                durability: 0,
+            });
+        assert!(matches!(
+            GameSession::from_save(content.clone(), out_of_range),
+            Err(SaveError::StoredUidOutOfRange(_))
+        ));
+
+        // 보관함에 없는 아이템 id (uid는 유효하게 만든다).
+        let mut maker = GameSession::new(content.clone(), 609);
+        let free_uid = maker.player.inventory.add_carried("ramyeon", 0);
+        maker.player.inventory.remove_carried(free_uid);
+        let mut ghost = maker.to_save(609);
+        ghost.state.storage_items.push(crate::item::ItemInstance {
+            uid: free_uid,
+            item_id: "ghost_snack".to_string(),
+            durability: 0,
+        });
+        assert!(matches!(
+            GameSession::from_save(content.clone(), ghost),
+            Err(SaveError::UnknownItem(_))
+        ));
+
+        // 보관 현금 음수
+        let mut negative = valid.clone();
+        negative.state.stored_cash_krw = -100;
+        assert!(matches!(
+            GameSession::from_save(content.clone(), negative),
+            Err(SaveError::NegativeStoredCash(_))
+        ));
+
+        // 수용량을 넘긴 보관함은 거부하지 않는다.
+        let mut maker = GameSession::new(content.clone(), 610);
+        let mut overfull = maker.to_save(610);
+        for _ in 0..25 {
+            let uid = maker.player.inventory.add_carried("ramyeon", 0);
+            maker.player.inventory.remove_carried(uid);
+            overfull
+                .state
+                .storage_items
+                .push(crate::item::ItemInstance {
+                    uid,
+                    item_id: "ramyeon".to_string(),
+                    durability: 0,
+                });
+        }
+        overfull.state.player = maker.player.clone();
+        overfull.state.underwear_uid = maker.underwear_uid;
+        let loaded = GameSession::from_save(content, overfull).unwrap();
+        assert_eq!(loaded.storage_items.len(), 25);
     }
 }

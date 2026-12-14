@@ -280,6 +280,58 @@ fn unequip_item(state: tauri::State<'_, AppState>, slot: String) -> Result<Comma
     })
 }
 
+/// 들고 있는 물건을 집 보관함에 넣는다.
+#[tauri::command]
+fn store_item(state: tauri::State<'_, AppState>, uid: u64) -> Result<CommandResult, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    let view = session.store_item(uid).map_err(|error| error.to_string())?;
+    let autosave_error = try_autosave(&state.save_dir, &session);
+    Ok(CommandResult {
+        view,
+        autosave_error,
+    })
+}
+
+/// 집 보관함에서 물건을 꺼낸다.
+#[tauri::command]
+fn take_item(state: tauri::State<'_, AppState>, uid: u64) -> Result<CommandResult, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    let view = session.take_item(uid).map_err(|error| error.to_string())?;
+    let autosave_error = try_autosave(&state.save_dir, &session);
+    Ok(CommandResult {
+        view,
+        autosave_error,
+    })
+}
+
+/// 들고 있는 현금을 보관함에 넣는다.
+#[tauri::command]
+fn stash_cash(state: tauri::State<'_, AppState>, amount: i64) -> Result<CommandResult, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    let view = session
+        .stash_cash(amount)
+        .map_err(|error| error.to_string())?;
+    let autosave_error = try_autosave(&state.save_dir, &session);
+    Ok(CommandResult {
+        view,
+        autosave_error,
+    })
+}
+
+/// 보관함에 둔 돈을 찾는다.
+#[tauri::command]
+fn withdraw_cash(state: tauri::State<'_, AppState>, amount: i64) -> Result<CommandResult, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    let view = session
+        .withdraw_cash(amount)
+        .map_err(|error| error.to_string())?;
+    let autosave_error = try_autosave(&state.save_dir, &session);
+    Ok(CommandResult {
+        view,
+        autosave_error,
+    })
+}
+
 /// 보건소 퇴원.
 #[tauri::command]
 fn leave_hospital(state: tauri::State<'_, AppState>) -> Result<CommandResult, String> {
@@ -401,7 +453,11 @@ pub fn run() {
             perform_travel,
             perform_action,
             equip_item,
-            unequip_item
+            unequip_item,
+            store_item,
+            take_item,
+            stash_cash,
+            withdraw_cash
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

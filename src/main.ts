@@ -14,6 +14,8 @@ import type {
   SaveSlotEntry,
   SaveSlotId,
   SlotView,
+  StorageView,
+  StoredItemView,
   VitalView,
 } from "./types.ts";
 
@@ -62,6 +64,13 @@ const ui = {
   choicesEmpty: requireElement<HTMLParagraphElement>("choices-empty"),
   carryCount: requireElement<HTMLSpanElement>("carry-count"),
   carried: requireElement<HTMLUListElement>("carried"),
+  storageHeading: requireElement<HTMLHeadingElement>("storage-heading"),
+  stored: requireElement<HTMLUListElement>("stored"),
+  storageCash: requireElement<HTMLDivElement>("storage-cash"),
+  storageCashText: requireElement<HTMLSpanElement>("storage-cash-text"),
+  storageCashInput: requireElement<HTMLInputElement>("storage-cash-input"),
+  stashCashButton: requireElement<HTMLButtonElement>("stash-cash-button"),
+  withdrawCashButton: requireElement<HTMLButtonElement>("withdraw-cash-button"),
   unequipHeading: requireElement<HTMLHeadingElement>("unequip-heading"),
   unequip: requireElement<HTMLUListElement>("unequip"),
   historySummary: requireElement<HTMLElement>("history-summary"),
@@ -557,7 +566,7 @@ function inventoryButton(
 function carriedRow(item: ItemView): HTMLLIElement {
   const row = element("li", "carried-line");
   const text = element("span", "carried-text");
-  text.append(element("span", "carried-name", item.name));
+  text.append(element("span", "carried-name", item.count > 1 ? `${item.name} ×${item.count}` : item.name));
   const notes = itemNotes(item.warmth, item.durability, item.maxDurability);
   if (notes.length > 0) {
     text.append(element("span", "carried-meta", notes));
@@ -570,7 +579,77 @@ function carriedRow(item: ItemView): HTMLLIElement {
       ),
     );
   }
+  if (item.canStore) {
+    row.append(
+      inventoryButton("보관함에 넣기", `${item.name}을(를) 집 보관함에 넣는다. 1분이 걸린다.`, () =>
+        invoke<CommandResult>("store_item", { uid: item.uid }),
+      ),
+    );
+  }
   return row;
+}
+
+function storedRow(item: StoredItemView): HTMLLIElement {
+  const row = element("li", "carried-line");
+  const text = element("span", "carried-text");
+  text.append(element("span", "carried-name", item.count > 1 ? `${item.name} ×${item.count}` : item.name));
+  const notes = itemNotes(0, item.durability, item.maxDurability);
+  if (notes.length > 0) {
+    text.append(element("span", "carried-meta", notes));
+  }
+  row.append(text);
+  const button = inventoryButton(
+    "꺼내기",
+    `${item.name}을(를) 집 보관함에서 꺼낸다. 1분이 걸린다.`,
+    () => invoke<CommandResult>("take_item", { uid: item.uid }),
+  );
+  if (!item.canTake) {
+    button.dataset["locked"] = "true";
+    button.disabled = true;
+  }
+  row.append(button);
+  return row;
+}
+
+function renderStorage(storage: StorageView | null): void {
+  if (storage === null) {
+    ui.storageHeading.hidden = true;
+    ui.stored.hidden = true;
+    ui.storageCash.hidden = true;
+    return;
+  }
+  ui.storageHeading.hidden = false;
+  ui.storageHeading.textContent = `${storage.name} (${storage.count}/${storage.capacity})`;
+  ui.stored.hidden = false;
+  if (storage.items.length === 0) {
+    ui.stored.replaceChildren(
+      element("li", "carried-line is-empty", "보관함이 비어 있다."),
+    );
+  } else {
+    ui.stored.replaceChildren(...storage.items.map(storedRow));
+  }
+  ui.storageCash.hidden = false;
+  ui.storageCashText.textContent = `보관함에 둔 돈 ${moneyFormatter.format(storage.cashKrw)}원`;
+  updateCashButtons();
+}
+
+function parseCashInput(): number | null {
+  const raw = ui.storageCashInput.value.trim();
+  if (raw === "") {
+    return null;
+  }
+  const amount = Number(raw);
+  if (!Number.isInteger(amount)) {
+    return null;
+  }
+  return amount;
+}
+
+function updateCashButtons(): void {
+  const valid = parseCashInput() !== null;
+  const locked = busy || !valid;
+  ui.stashCashButton.disabled = locked;
+  ui.withdrawCashButton.disabled = locked;
 }
 
 function renderInventory(view: GameView): void {
@@ -582,6 +661,8 @@ function renderInventory(view: GameView): void {
   } else {
     ui.carried.replaceChildren(...view.carried.map(carriedRow));
   }
+
+  renderStorage(view.storage);
 
   const removable = view.equipped.filter((slot) => slot.canUnequip);
   ui.unequip.replaceChildren(
@@ -689,18 +770,23 @@ function actionChoice(action: ActionView): Choice {
   if (action.costKrw > 0) {
     meta.push(`${moneyFormatter.format(action.costKrw)}원`);
   }
-  // 닫힌 안내는 코어가 준 문장을 그대로 쓰고, 돈 부족 안내로 덮지 않는다.
-  const warning = action.open
-    ? action.canAfford
-      ? undefined
-      : "돈이 모자란다"
-    : (action.closedReason ?? undefined);
+  if (action.ingredientsText) {
+    meta.push(action.ingredientsText);
+  }
+  // 닫힌 안내 → 막힌 사유 → 돈 부족 순으로 보여 준다.
+  const warning = !action.open
+    ? (action.closedReason ?? undefined)
+    : action.blockedReason !== null
+      ? action.blockedReason
+      : action.canAfford
+        ? undefined
+        : "돈이 모자란다";
   return {
     label: action.name,
     meta: meta.join(" · "),
     hint: action.description,
     warning,
-    locked: !action.open || !action.canAfford,
+    locked: !action.open || action.blockedReason !== null || !action.canAfford,
     run: () => invoke<CommandResult>("perform_action", { actionId: action.id }),
   };
 }
@@ -815,11 +901,12 @@ function setBusy(value: boolean): void {
     button.disabled = value || button.dataset["locked"] === "true";
   }
   for (const button of inventoryButtons) {
-    button.disabled = value;
+    button.disabled = value || button.dataset["locked"] === "true";
   }
   for (const button of saveButtons) {
     button.disabled = value || button.dataset["locked"] === "true";
   }
+  updateCashButtons();
 }
 
 async function runCommand(command: () => Promise<CommandResult>): Promise<boolean> {
@@ -857,6 +944,10 @@ document.addEventListener("keydown", (event) => {
   ) {
     return;
   }
+  // 입력칸(보관함 금액 등)에 숫자를 칠 때는 행동 단축키로 쓰지 않는다.
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+    return;
+  }
   const index = Number.parseInt(event.key, 10);
   if (Number.isNaN(index) || index < 1 || index > 9) {
     return;
@@ -866,6 +957,26 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     button.click();
   }
+});
+
+ui.storageCashInput.addEventListener("input", () => {
+  updateCashButtons();
+});
+
+ui.stashCashButton.addEventListener("click", () => {
+  const amount = parseCashInput();
+  if (amount === null) {
+    return;
+  }
+  void runCommand(() => invoke<CommandResult>("stash_cash", { amount }));
+});
+
+ui.withdrawCashButton.addEventListener("click", () => {
+  const amount = parseCashInput();
+  if (amount === null) {
+    return;
+  }
+  void runCommand(() => invoke<CommandResult>("withdraw_cash", { amount }));
 });
 
 async function boot(): Promise<void> {

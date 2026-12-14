@@ -28,8 +28,18 @@ pub struct LocationDef {
     pub map: MapPosition,
     /// 실내인지. 체온이 쾌적 목표로 돌아가는 기준이다.
     pub sheltered: bool,
+    /// 집 보관함. 보관함이 있는 장소는 전체에서 하나뿐이다.
+    #[serde(default)]
+    pub storage: Option<StorageDef>,
     #[serde(default)]
     pub connections: Vec<ConnectionDef>,
+}
+
+/// 집 보관함 정의.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StorageDef {
+    pub name: String,
+    pub capacity: u32,
 }
 
 /// 지도 위 위치. 장소 사이의 방향을 일관되게 보여 주는 데만 쓴다.
@@ -115,6 +125,26 @@ impl World {
             return Err(format!(
                 "이송 장소가 존재하지 않는다: {emergency_destination}"
             ));
+        }
+
+        let mut storage_count = 0;
+        for location in location_map.values() {
+            let Some(storage) = &location.storage else {
+                continue;
+            };
+            storage_count += 1;
+            if storage.name.trim().is_empty() {
+                return Err(format!("장소 '{}'의 보관함 이름이 비어 있다", location.id));
+            }
+            if storage.capacity < 1 {
+                return Err(format!(
+                    "장소 '{}'의 보관함 수용량이 1 미만이다: {}",
+                    location.id, storage.capacity
+                ));
+            }
+        }
+        if storage_count > 1 {
+            return Err("보관함이 있는 장소가 두 군데 이상이다".to_string());
         }
 
         for (location_id, location) in &location_map {
@@ -241,6 +271,11 @@ impl World {
     pub fn locations(&self) -> impl Iterator<Item = &LocationDef> {
         self.locations.values()
     }
+
+    /// 보관함이 있는 장소. 전체에서 하나뿐이다.
+    pub fn storage_location(&self) -> Option<&LocationDef> {
+        self.locations.values().find(|def| def.storage.is_some())
+    }
 }
 
 #[cfg(test)]
@@ -263,6 +298,7 @@ mod tests {
             description: String::new(),
             map: MapPosition { x: 0, y: 0 },
             sheltered: false,
+            storage: None,
             connections,
         }
     }

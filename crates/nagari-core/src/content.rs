@@ -185,6 +185,33 @@ impl Content {
                     action.id, requirement.id
                 )));
             }
+            if action.requires_item.is_some() && !action.ingredients.is_empty() {
+                return Err(ContentError::Validation(format!(
+                    "행동 '{}'은(는) requires_item과 ingredients를 함께 가질 수 없다",
+                    action.id
+                )));
+            }
+            let mut ingredient_ids = BTreeSet::new();
+            for ingredient in &action.ingredients {
+                if items.get(&ingredient.id).is_none() {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'이(가) 존재하지 않는 재료 '{}'을(를) 쓴다",
+                        action.id, ingredient.id
+                    )));
+                }
+                if ingredient.count < 1 {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'의 재료 '{}' 개수가 1 미만이다: {}",
+                        action.id, ingredient.id, ingredient.count
+                    )));
+                }
+                if !ingredient_ids.insert(ingredient.id.clone()) {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'의 재료 '{}'이(가) 중복되었다",
+                        action.id, ingredient.id
+                    )));
+                }
+            }
             for consume in [&action.success.consume_items, &action.failure.consume_items]
                 .into_iter()
                 .flatten()
@@ -602,11 +629,45 @@ mod tests {
             assert_eq!(action.closes_at_hour, Some(18));
             assert!(action.requires_item.is_some());
         }
+        // Phase 6: 기존 한 마리 요리는 없어지고 2~3재료 레시피가 대신한다.
+        for id in [
+            "cook_halfbeak",
+            "cook_rockfish",
+            "cook_black_rockfish",
+            "cook_black_sea_bream",
+        ] {
+            assert!(content.action(id).is_none(), "옛날 요리 잔재: {id}");
+        }
+        for (id, price) in [
+            ("buy_instant_rice", 1_200),
+            ("buy_ramyeon", 700),
+            ("buy_eggs", 500),
+            ("buy_tofu", 1_200),
+            ("buy_radish", 1_000),
+            ("buy_bean_sprouts", 800),
+            ("buy_kimchi", 2_000),
+        ] {
+            let action = content
+                .action(id)
+                .unwrap_or_else(|| panic!("장보기 행동 누락: {id}"));
+            assert_eq!(action.success.grant_items.len(), 1);
+            assert_eq!(action.cost_krw, price);
+            assert_eq!(action.opens_at_hour, Some(8));
+            assert_eq!(action.closes_at_hour, Some(18));
+        }
         for (id, hunger) in [
-            ("cook_halfbeak", -12),
-            ("cook_rockfish", -18),
-            ("cook_black_rockfish", -25),
-            ("cook_black_sea_bream", -25),
+            ("cook_ramyeon", -20),
+            ("cook_egg_rice", -18),
+            ("cook_bean_sprout_gukbap", -26),
+            ("cook_kimchi_stew", -34),
+            ("cook_halfbeak_grill", -22),
+            ("cook_halfbeak_stew", -30),
+            ("cook_rockfish_grill", -28),
+            ("cook_rockfish_stew", -36),
+            ("cook_black_rockfish_grill", -35),
+            ("cook_black_rockfish_stew", -42),
+            ("cook_black_sea_bream_grill", -35),
+            ("cook_black_sea_bream_stew", -42),
         ] {
             let action = content
                 .action(id)
@@ -614,7 +675,12 @@ mod tests {
             assert_eq!(action.success.hunger, hunger);
             assert_eq!(action.opens_at_hour, None);
             assert_eq!(action.closes_at_hour, None);
+            assert!(!action.ingredients.is_empty(), "재료 누락: {id}");
         }
+        let home = content.world.location("home").expect("집이 있어야 한다");
+        let storage = home.storage.as_ref().expect("집 보관함이 있어야 한다");
+        assert_eq!(storage.name, "집 보관함");
+        assert_eq!(storage.capacity, 20);
         assert_eq!(
             content.action("mart_noodles").unwrap().opens_at_hour,
             Some(8)
@@ -708,5 +774,103 @@ mod tests {
             Content::from_json(ZONES, LOCATIONS, &consumed, ITEMS).unwrap_err(),
             ContentError::Validation(_)
         ));
+    }
+
+    fn with_ingredients(table: &str) -> String {
+        ACTIONS.replace(
+            "\"chance_modifiers\": [",
+            &format!("\"ingredients\": {table},\n                \"chance_modifiers\": ["),
+        )
+    }
+
+    #[test]
+    fn accepts_valid_ingredients_with_key_defaulting_to_false() {
+        let json = with_ingredients(
+            "[ { \"id\": \"rope\", \"count\": 1 }, { \"id\": \"shirt\", \"count\": 2, \"key\": true } ]",
+        );
+        let content = Content::from_json(ZONES, LOCATIONS, &json, ITEMS).unwrap();
+        let def = content.action("rest").unwrap();
+        assert_eq!(def.ingredients.len(), 2);
+        assert!(!def.ingredients[0].key);
+        assert!(def.ingredients[1].key);
+    }
+
+    #[test]
+    fn rejects_bad_ingredients() {
+        // 없는 재료 id
+        let unknown = with_ingredients("[ { \"id\": \"ghost\", \"count\": 1 } ]");
+        assert!(matches!(
+            Content::from_json(ZONES, LOCATIONS, &unknown, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
+        // 개수 0
+        let zero = with_ingredients("[ { \"id\": \"rope\", \"count\": 0 } ]");
+        assert!(matches!(
+            Content::from_json(ZONES, LOCATIONS, &zero, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
+        // 같은 재료 중복
+        let duplicate = with_ingredients(
+            "[ { \"id\": \"rope\", \"count\": 1 }, { \"id\": \"rope\", \"count\": 1 } ]",
+        );
+        assert!(matches!(
+            Content::from_json(ZONES, LOCATIONS, &duplicate, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
+        // requires_item과 함께 쓰기
+        let both = with_ingredients("[ { \"id\": \"rope\", \"count\": 1 } ]").replace(
+            "\"chance_modifiers\": [",
+            "\"requires_item\": { \"id\": \"rope\", \"count\": 1 },\n                \"chance_modifiers\": [",
+        );
+        assert!(matches!(
+            Content::from_json(ZONES, LOCATIONS, &both, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
+    }
+
+    #[test]
+    fn rejects_bad_storage_definitions() {
+        // 보관함 두 군데
+        let two = LOCATIONS
+            .replace(
+                "\"sheltered\": true,",
+                "\"sheltered\": true,\n                \"storage\": { \"name\": \"보관함\", \"capacity\": 20 },",
+            )
+            .replace(
+                "\"sheltered\": false,",
+                "\"sheltered\": false,\n                \"storage\": { \"name\": \"보관함\", \"capacity\": 20 },",
+            );
+        assert!(matches!(
+            Content::from_json(ZONES, &two, ACTIONS, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
+        // 수용량 0
+        let zero = LOCATIONS.replace(
+            "\"sheltered\": true,",
+            "\"sheltered\": true,\n                \"storage\": { \"name\": \"보관함\", \"capacity\": 0 },",
+        );
+        assert!(matches!(
+            Content::from_json(ZONES, &zero, ACTIONS, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
+        // 빈 이름
+        let empty = LOCATIONS.replace(
+            "\"sheltered\": true,",
+            "\"sheltered\": true,\n                \"storage\": { \"name\": \"  \", \"capacity\": 20 },",
+        );
+        assert!(matches!(
+            Content::from_json(ZONES, &empty, ACTIONS, ITEMS).unwrap_err(),
+            ContentError::Validation(_)
+        ));
+        // 하나는 된다
+        let one = LOCATIONS.replace(
+            "\"sheltered\": true,",
+            "\"sheltered\": true,\n                \"storage\": { \"name\": \"집 보관함\", \"capacity\": 20 },",
+        );
+        let content = Content::from_json(ZONES, &one, ACTIONS, ITEMS).unwrap();
+        assert_eq!(
+            content.world.storage_location().unwrap().id,
+            "home".to_string()
+        );
     }
 }

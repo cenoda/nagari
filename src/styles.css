@@ -581,6 +581,36 @@ body {
   padding: 0;
 }
 
+/* 집 보관함 현금 행 */
+
+.storage-cash {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  font-size: 0.9rem;
+}
+
+.storage-cash[hidden] {
+  display: none;
+}
+
+.storage-cash-text {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-cash-input {
+  width: 7rem;
+  padding: 0.15rem 0.4rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--rule);
+}
+
 /* 지난 기록 */
 
 .history {

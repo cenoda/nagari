@@ -77,6 +77,41 @@
       "id": "black_sea_bream",
       "name": "감성돔",
       "description": "은빛 비늘이 고운 감성돔. 좀처럼 낚싯줄을 물지 않는 귀한 손님이다."
+    },
+    {
+      "id": "instant_rice",
+      "name": "즉석밥",
+      "description": "데우기만 하면 되는 즉석밥. 집 부엌에서 밥 한 공기로 꺼내 쓴다."
+    },
+    {
+      "id": "ramyeon",
+      "name": "라면",
+      "description": "봉지 라면 한 개. 비닐을 뜯기 전부터 고소한 냄새가 배어 있다."
+    },
+    {
+      "id": "eggs",
+      "name": "계란",
+      "description": "마트에서 두 알씩 묶어 파는 계란. 한 끼 반찬으로 딱 맞는 양이다."
+    },
+    {
+      "id": "tofu",
+      "name": "두부",
+      "description": "네모난 두부 한 모. 국과 찌개에 두루 들어가는 든든한 재료다."
+    },
+    {
+      "id": "radish",
+      "name": "무",
+      "description": "굵은 무 하나. 탕에 넣으면 국물이 시원해진다."
+    },
+    {
+      "id": "bean_sprouts",
+      "name": "콩나물",
+      "description": "콩나물 한 봉지. 국밥 한 그릇에 딱 맞는 양이다."
+    },
+    {
+      "id": "kimchi",
+      "name": "포장 김치",
+      "description": "마트에서 파는 포장 김치. 집 김치보다 덜 시지만 찌개에는 충분하다."
     }
   ],
   "starter": [

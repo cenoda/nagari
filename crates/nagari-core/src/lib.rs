@@ -14,7 +14,7 @@ pub mod time;
 pub mod weather;
 pub mod world;
 
-pub use action::{ActionDef, ActionOutcome, CatchRow, ChanceModifier, ItemCount};
+pub use action::{ActionDef, ActionOutcome, CatchRow, ChanceModifier, Ingredient, ItemCount};
 pub use content::{Content, ContentError};
 pub use item::{ITEM_SLOTS, Inventory, ItemDef, ItemInstance, ItemSlot, Items, StarterItem};
 pub use player::{Player, VitalKind, VitalLevel, Vitals};
@@ -22,8 +22,8 @@ pub use rng::RngState;
 pub use save::{SAVE_FORMAT, SAVE_VERSION, SaveError, SaveFile, SaveState, SaveSummary};
 pub use session::{
     ActionView, ChangeTone, ChangeView, DEFAULT_SEED, ExitView, GameSession, GameStatus, GameView,
-    ItemView, SessionError, SlotView, VitalView,
+    ItemView, SessionError, SlotView, StorageView, StoredItemView, VitalView,
 };
 pub use time::{GameDateTime, Season};
 pub use weather::{Weather, WeatherKind};
-pub use world::{MapPosition, World};
+pub use world::{MapPosition, StorageDef, World};

@@ -206,6 +206,7 @@ impl Player {
         skills.insert("farming".to_string(), 1);
         skills.insert("repair".to_string(), 1);
         skills.insert("nursing".to_string(), 0);
+        skills.insert("cooking".to_string(), 1);
         Self {
             money_krw: 30_000,
             vitals: Vitals::starter(),

@@ -365,87 +365,481 @@
       }
     },
     {
-      "id": "cook_halfbeak",
-      "name": "학공치 요리",
-      "location_id": "home",
-      "description": "부엌에서 학공치를 손질해 한 끼를 짓는다.",
+      "id": "buy_instant_rice",
+      "name": "즉석밥 사기",
+      "location_id": "nonghyup_mart",
+      "description": "마트 계산대에서 즉석밥을 산다.",
       "outdoor": false,
-      "base_minutes": 30,
+      "cost_krw": 1200,
+      "base_minutes": 5,
       "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
       "chance_modifiers": [],
-      "requires_item": { "id": "halfbeak", "count": 1 },
       "success": {
-        "message": "학공치를 손질해 국을 끓였다. 국물이 뜨끈하다.",
-        "hunger": -12,
-        "stress": -2,
-        "temperature": 1,
-        "consume_items": [ { "id": "halfbeak", "count": 1 } ]
+        "message": "즉석밥을 바구니에 담아 계산했다.",
+        "grant_items": [ { "id": "instant_rice", "count": 1 } ]
       },
       "failure": {
-        "message": "학공치를 손질해 국을 끓였다. 국물이 뜨끈하다."
+        "message": "즉석밥을 바구니에 담아 계산했다."
       }
     },
     {
-      "id": "cook_rockfish",
-      "name": "볼락 요리",
-      "location_id": "home",
-      "description": "부엌에서 볼락을 손질해 한 끼를 짓는다.",
+      "id": "buy_ramyeon",
+      "name": "라면 사기",
+      "location_id": "nonghyup_mart",
+      "description": "마트 계산대에서 라면을 산다.",
       "outdoor": false,
-      "base_minutes": 30,
+      "cost_krw": 700,
+      "base_minutes": 5,
       "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
       "chance_modifiers": [],
-      "requires_item": { "id": "rockfish", "count": 1 },
       "success": {
-        "message": "볼락을 손질해 매운탕을 끓였다. 속이 든든해진다.",
+        "message": "라면을 바구니에 담아 계산했다.",
+        "grant_items": [ { "id": "ramyeon", "count": 1 } ]
+      },
+      "failure": {
+        "message": "라면을 바구니에 담아 계산했다."
+      }
+    },
+    {
+      "id": "buy_eggs",
+      "name": "계란 사기",
+      "location_id": "nonghyup_mart",
+      "description": "마트 계산대에서 계란을 산다.",
+      "outdoor": false,
+      "cost_krw": 500,
+      "base_minutes": 5,
+      "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "chance_modifiers": [],
+      "success": {
+        "message": "계란을 조심스레 담아 계산했다.",
+        "grant_items": [ { "id": "eggs", "count": 1 } ]
+      },
+      "failure": {
+        "message": "계란을 조심스레 담아 계산했다."
+      }
+    },
+    {
+      "id": "buy_tofu",
+      "name": "두부 사기",
+      "location_id": "nonghyup_mart",
+      "description": "마트 계산대에서 두부를 산다.",
+      "outdoor": false,
+      "cost_krw": 1200,
+      "base_minutes": 5,
+      "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "chance_modifiers": [],
+      "success": {
+        "message": "두부를 바구니에 담아 계산했다.",
+        "grant_items": [ { "id": "tofu", "count": 1 } ]
+      },
+      "failure": {
+        "message": "두부를 바구니에 담아 계산했다."
+      }
+    },
+    {
+      "id": "buy_radish",
+      "name": "무 사기",
+      "location_id": "nonghyup_mart",
+      "description": "마트 계산대에서 무를 산다.",
+      "outdoor": false,
+      "cost_krw": 1000,
+      "base_minutes": 5,
+      "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "chance_modifiers": [],
+      "success": {
+        "message": "무를 바구니에 담아 계산했다.",
+        "grant_items": [ { "id": "radish", "count": 1 } ]
+      },
+      "failure": {
+        "message": "무를 바구니에 담아 계산했다."
+      }
+    },
+    {
+      "id": "buy_bean_sprouts",
+      "name": "콩나물 사기",
+      "location_id": "nonghyup_mart",
+      "description": "마트 계산대에서 콩나물을 산다.",
+      "outdoor": false,
+      "cost_krw": 800,
+      "base_minutes": 5,
+      "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "chance_modifiers": [],
+      "success": {
+        "message": "콩나물을 바구니에 담아 계산했다.",
+        "grant_items": [ { "id": "bean_sprouts", "count": 1 } ]
+      },
+      "failure": {
+        "message": "콩나물을 바구니에 담아 계산했다."
+      }
+    },
+    {
+      "id": "buy_kimchi",
+      "name": "포장 김치 사기",
+      "location_id": "nonghyup_mart",
+      "description": "마트 계산대에서 포장 김치를 산다.",
+      "outdoor": false,
+      "cost_krw": 2000,
+      "base_minutes": 5,
+      "base_success_chance": 100,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "chance_modifiers": [],
+      "success": {
+        "message": "포장 김치를 바구니에 담아 계산했다.",
+        "grant_items": [ { "id": "kimchi", "count": 1 } ]
+      },
+      "failure": {
+        "message": "포장 김치를 바구니에 담아 계산했다."
+      }
+    },
+    {
+      "id": "cook_ramyeon",
+      "name": "라면 끓이기",
+      "location_id": "home",
+      "description": "부엌에서 라면과 계란으로 한 끼를 짓는다.",
+      "outdoor": false,
+      "base_minutes": 15,
+      "base_success_chance": 95,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "ramyeon", "count": 1 },
+        { "id": "eggs", "count": 1 }
+      ],
+      "success": {
+        "message": "라면을 끓여 계란을 풀었다. 국물이 얼큰하다.",
+        "hunger": -20,
+        "stress": -2,
+        "temperature": 1
+      },
+      "failure": {
+        "message": "라면을 태웠다. 면은 불고 국물은 짜다.",
+        "hunger": -10,
+        "stress": 2
+      }
+    },
+    {
+      "id": "cook_egg_rice",
+      "name": "계란밥",
+      "location_id": "home",
+      "description": "부엌에서 밥에 계란을 비벼 한 끼를 짓는다.",
+      "outdoor": false,
+      "base_minutes": 15,
+      "base_success_chance": 90,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "instant_rice", "count": 1 },
+        { "id": "eggs", "count": 1 }
+      ],
+      "success": {
+        "message": "따끈한 밥에 계란을 비볐다. 고소한 냄새가 난다.",
         "hunger": -18,
-        "stress": -2,
-        "temperature": 1,
-        "consume_items": [ { "id": "rockfish", "count": 1 } ]
+        "stress": -2
       },
       "failure": {
-        "message": "볼락을 손질해 매운탕을 끓였다. 속이 든든해진다."
+        "message": "밥은 질고 계란은 설익었다. 그래도 먹을 만은 하다.",
+        "hunger": -9,
+        "stress": 2
       }
     },
     {
-      "id": "cook_black_rockfish",
-      "name": "우럭 요리",
+      "id": "cook_bean_sprout_gukbap",
+      "name": "콩나물국밥",
       "location_id": "home",
-      "description": "부엌에서 우럭을 손질해 한 끼를 짓는다.",
+      "description": "부엌에서 콩나물과 밥으로 국밥을 끓인다.",
       "outdoor": false,
       "base_minutes": 30,
-      "base_success_chance": 100,
-      "chance_modifiers": [],
-      "requires_item": { "id": "black_rockfish", "count": 1 },
+      "base_success_chance": 75,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "bean_sprouts", "count": 1 },
+        { "id": "instant_rice", "count": 1 }
+      ],
       "success": {
-        "message": "우럭을 손질해 매운탕을 끓였다. 뼈까지 발라 먹었다.",
-        "hunger": -25,
-        "stress": -2,
-        "temperature": 1,
-        "consume_items": [ { "id": "black_rockfish", "count": 1 } ]
+        "message": "콩나물국밥을 한 그릇 말았다. 뜨끈한 국물이 속을 풀어 준다.",
+        "hunger": -26,
+        "stress": -3,
+        "temperature": 2,
+        "skill_gain": { "id": "cooking", "amount": 1 }
       },
       "failure": {
-        "message": "우럭을 손질해 매운탕을 끓였다. 뼈까지 발라 먹었다."
+        "message": "국밥이 싱겁게 끓었다. 콩나물에서는 비린내가 난다.",
+        "hunger": -13,
+        "stress": 2
       }
     },
     {
-      "id": "cook_black_sea_bream",
-      "name": "감성돔 요리",
+      "id": "cook_kimchi_stew",
+      "name": "김치찌개",
       "location_id": "home",
-      "description": "부엌에서 감성돔을 손질해 한 끼를 짓는다.",
+      "description": "부엌에서 김치와 두부로 찌개를 끓여 밥과 먹는다.",
       "outdoor": false,
-      "base_minutes": 30,
-      "base_success_chance": 100,
-      "chance_modifiers": [],
-      "requires_item": { "id": "black_sea_bream", "count": 1 },
+      "base_minutes": 40,
+      "base_success_chance": 65,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "kimchi", "count": 1 },
+        { "id": "tofu", "count": 1 },
+        { "id": "instant_rice", "count": 1 }
+      ],
       "success": {
-        "message": "감성돔을 손질해 매운탕을 끓였다. 귀한 손님을 대접한 기분이다.",
-        "hunger": -25,
-        "stress": -2,
-        "temperature": 1,
-        "consume_items": [ { "id": "black_sea_bream", "count": 1 } ]
+        "message": "김치찌개를 푹 끓여 밥과 함께 먹었다. 속이 든든해진다.",
+        "hunger": -34,
+        "stress": -5,
+        "temperature": 2,
+        "skill_gain": { "id": "cooking", "amount": 1 }
       },
       "failure": {
-        "message": "감성돔을 손질해 매운탕을 끓였다. 귀한 손님을 대접한 기분이다."
+        "message": "찌개가 너무 짜게 끓었다. 밥을 말아도 짠맛이 가시지 않는다.",
+        "hunger": -17,
+        "stress": 2
+      }
+    },
+    {
+      "id": "cook_halfbeak_grill",
+      "name": "학공치구이 밥상",
+      "location_id": "home",
+      "description": "부엌에서 학공치를 구워 밥과 함께 차린다.",
+      "outdoor": false,
+      "base_minutes": 30,
+      "base_success_chance": 70,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "halfbeak", "count": 1, "key": true },
+        { "id": "instant_rice", "count": 1 }
+      ],
+      "success": {
+        "message": "학공치를 노릇하게 구워 밥상에 올렸다.",
+        "hunger": -22,
+        "stress": -3,
+        "temperature": 1,
+        "skill_gain": { "id": "cooking", "amount": 1 }
+      },
+      "failure": {
+        "message": "학공치를 태웠다. 살은 질기고 밥상에는 탄 내가 난다.",
+        "hunger": -11,
+        "stress": 2
+      }
+    },
+    {
+      "id": "cook_halfbeak_stew",
+      "name": "학공치 맑은탕",
+      "location_id": "home",
+      "description": "부엌에서 학공치로 맑은탕을 끓인다.",
+      "outdoor": false,
+      "base_minutes": 45,
+      "base_success_chance": 55,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "halfbeak", "count": 1, "key": true },
+        { "id": "radish", "count": 1 },
+        { "id": "tofu", "count": 1 }
+      ],
+      "success": {
+        "message": "학공치 맑은탕을 끓였다. 국물이 맑고 시원하다.",
+        "hunger": -30,
+        "stress": -4,
+        "temperature": 2,
+        "skill_gain": { "id": "cooking", "amount": 1 }
+      },
+      "failure": {
+        "message": "맑은탕이 탁해졌다. 생선 살이 다 풀어졌다.",
+        "hunger": -15,
+        "stress": 2
+      }
+    },
+    {
+      "id": "cook_rockfish_grill",
+      "name": "볼락구이 밥상",
+      "location_id": "home",
+      "description": "부엌에서 볼락을 구워 밥과 함께 차린다.",
+      "outdoor": false,
+      "base_minutes": 30,
+      "base_success_chance": 70,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "rockfish", "count": 1, "key": true },
+        { "id": "instant_rice", "count": 1 }
+      ],
+      "success": {
+        "message": "볼락을 구워 밥과 함께 먹었다. 살이 통통하다.",
+        "hunger": -28,
+        "stress": -3,
+        "temperature": 1,
+        "skill_gain": { "id": "cooking", "amount": 1 }
+      },
+      "failure": {
+        "message": "볼락이 속까지 익지 않았다. 비린내가 조금 난다.",
+        "hunger": -14,
+        "stress": 2
+      }
+    },
+    {
+      "id": "cook_rockfish_stew",
+      "name": "볼락 매운탕",
+      "location_id": "home",
+      "description": "부엌에서 볼락으로 매운탕을 끓인다.",
+      "outdoor": false,
+      "base_minutes": 45,
+      "base_success_chance": 55,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "rockfish", "count": 1, "key": true },
+        { "id": "radish", "count": 1 },
+        { "id": "tofu", "count": 1 }
+      ],
+      "success": {
+        "message": "볼락 매운탕을 얼큰하게 끓였다.",
+        "hunger": -36,
+        "stress": -4,
+        "temperature": 2,
+        "skill_gain": { "id": "cooking", "amount": 1 }
+      },
+      "failure": {
+        "message": "매운탕이 너무 맵게 끓었다. 혀가 얼얼하다.",
+        "hunger": -18,
+        "stress": 2
+      }
+    },
+    {
+      "id": "cook_black_rockfish_grill",
+      "name": "우럭구이 밥상",
+      "location_id": "home",
+      "description": "부엌에서 우럭을 구워 밥과 함께 차린다.",
+      "outdoor": false,
+      "base_minutes": 30,
+      "base_success_chance": 70,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "black_rockfish", "count": 1, "key": true },
+        { "id": "instant_rice", "count": 1 }
+      ],
+      "success": {
+        "message": "우럭을 구워 밥상에 냈다. 뼈째 발라 먹을 만큼 맛있다.",
+        "hunger": -35,
+        "stress": -4,
+        "temperature": 1,
+        "skill_gain": { "id": "cooking", "amount": 1 }
+      },
+      "failure": {
+        "message": "우럭이 겉은 타고 속은 설익었다.",
+        "hunger": -17,
+        "stress": 2
+      }
+    },
+    {
+      "id": "cook_black_rockfish_stew",
+      "name": "우럭 매운탕",
+      "location_id": "home",
+      "description": "부엌에서 우럭으로 매운탕을 끓인다.",
+      "outdoor": false,
+      "base_minutes": 45,
+      "base_success_chance": 55,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "black_rockfish", "count": 1, "key": true },
+        { "id": "radish", "count": 1 },
+        { "id": "tofu", "count": 1 }
+      ],
+      "success": {
+        "message": "우럭 매운탕을 끓였다. 뼈에서 우러난 국물이 진하다.",
+        "hunger": -42,
+        "stress": -5,
+        "temperature": 2,
+        "skill_gain": { "id": "cooking", "amount": 1 }
+      },
+      "failure": {
+        "message": "우럭 매운탕이 짜고 텁텁하게 끓었다.",
+        "hunger": -21,
+        "stress": 2
+      }
+    },
+    {
+      "id": "cook_black_sea_bream_grill",
+      "name": "감성돔구이 밥상",
+      "location_id": "home",
+      "description": "부엌에서 감성돔을 구워 푸짐한 밥상을 차린다.",
+      "outdoor": false,
+      "base_minutes": 30,
+      "base_success_chance": 70,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "black_sea_bream", "count": 1, "key": true },
+        { "id": "instant_rice", "count": 1 }
+      ],
+      "success": {
+        "message": "감성돔을 구워 푸짐한 밥상을 차렸다. 귀한 손님을 대접한 기분이다.",
+        "hunger": -35,
+        "stress": -8,
+        "temperature": 1,
+        "skill_gain": { "id": "cooking", "amount": 1 }
+      },
+      "failure": {
+        "message": "감성돔구이가 너무 짜졌다. 아까운 생선이 상에 올랐다.",
+        "hunger": -17,
+        "stress": 2
+      }
+    },
+    {
+      "id": "cook_black_sea_bream_stew",
+      "name": "감성돔 지리",
+      "location_id": "home",
+      "description": "부엌에서 감성돔으로 맑은 지리를 끓인다.",
+      "outdoor": false,
+      "base_minutes": 45,
+      "base_success_chance": 55,
+      "chance_modifiers": [
+        { "source": "skill:cooking", "per_point": 4 }
+      ],
+      "ingredients": [
+        { "id": "black_sea_bream", "count": 1, "key": true },
+        { "id": "radish", "count": 1 },
+        { "id": "tofu", "count": 1 }
+      ],
+      "success": {
+        "message": "감성돔 지리를 맑게 끓였다. 귀한 맛이 속까지 퍼진다.",
+        "hunger": -42,
+        "stress": -10,
+        "temperature": 2,
+        "skill_gain": { "id": "cooking", "amount": 1 }
+      },
+      "failure": {
+        "message": "감성돔 지리가 싱겁게 끓었다. 귀한 생선이 아깝다.",
+        "hunger": -21,
+        "stress": 2
       }
     }
   ]

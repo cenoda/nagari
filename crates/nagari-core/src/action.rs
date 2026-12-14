@@ -49,6 +49,9 @@ pub struct ActionDef {
     /// 이 행동을 하려면 들고 있어야 하는 물건. 착용한 물건은 세지 않는다.
     #[serde(default)]
     pub requires_item: Option<ItemCount>,
+    /// 요리에 쓰는 재료 목록. 가방과 보관함을 함께 센다.
+    #[serde(default)]
+    pub ingredients: Vec<Ingredient>,
     /// 여는 시각(0~23시). `closes_at_hour`와 함께 있어야 한다.
     #[serde(default)]
     pub opens_at_hour: Option<u32>,
@@ -150,6 +153,17 @@ pub struct ItemCount {
     pub id: String,
     #[serde(default)]
     pub count: u32,
+}
+
+/// 요리 재료 한 줄. `key`가 참인 재료가 모자라면 선택지에서 빠진다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Ingredient {
+    pub id: String,
+    #[serde(default)]
+    pub count: u32,
+    /// 참이면 이 재료가 없을 때 행동을 목록에서 뺀다.
+    #[serde(default)]
+    pub key: bool,
 }
 
 /// 기술 습득.
@@ -287,6 +301,7 @@ mod tests {
             chance_modifiers: modifiers,
             catch_table: Vec::new(),
             requires_item: None,
+            ingredients: Vec::new(),
             opens_at_hour: None,
             closes_at_hour: None,
             success: outcome("성공"),
