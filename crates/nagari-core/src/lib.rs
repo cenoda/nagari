@@ -4,6 +4,7 @@
 //! It must stay independent of Tauri and any UI layer.
 
 pub mod action;
+pub mod climate;
 pub mod content;
 pub mod item;
 pub mod player;
@@ -16,6 +17,7 @@ pub mod weather;
 pub mod world;
 
 pub use action::{ActionDef, ActionOutcome, CatchRow, ChanceModifier, Ingredient, ItemCount};
+pub use climate::{ClimateNormals, MonthClimate};
 pub use content::{Content, ContentError};
 pub use item::{ITEM_SLOTS, Inventory, ItemDef, ItemInstance, ItemSlot, Items, StarterItem};
 pub use player::{Player, VitalKind, VitalLevel, Vitals};

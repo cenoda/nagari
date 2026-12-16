@@ -268,7 +268,7 @@ impl GameSession {
             return Err(SaveError::UnsupportedVersion(save.version));
         }
 
-        let state = save.state;
+        let mut state = save.state;
         GameDateTime::new(
             state.clock.year,
             state.clock.month,
@@ -374,12 +374,14 @@ impl GameSession {
         }
 
         let rng = CoreRng::from_state(state.rng);
+        state.weather.migrate_legacy(&content.climate, &state.clock);
 
         Ok(Self {
             world: content.world,
             actions: content.actions,
             items: content.items,
             solar: content.solar,
+            climate: content.climate,
             player: state.player,
             clock: state.clock,
             turn: state.turn,
@@ -1049,6 +1051,74 @@ mod tests {
         let json = before.to_save(617).to_json().unwrap();
         let after = GameSession::from_save(content, SaveFile::from_json(&json).unwrap()).unwrap();
         assert_eq!(after.view(), before.view());
+    }
+
+    #[test]
+    fn weather_state_survives_save_and_continues_deterministically() {
+        let content = load_content();
+        let mut continuing = GameSession::new(content.clone(), 909);
+        continuing.perform_sleep(480).unwrap();
+        continuing.perform_sleep(240).unwrap();
+
+        let json = continuing.to_save(9090).to_json().unwrap();
+        let mut loaded =
+            GameSession::from_save(content, SaveFile::from_json(&json).unwrap()).unwrap();
+        assert_eq!(loaded.view(), continuing.view());
+        assert_eq!(loaded.weather, continuing.weather);
+
+        for _ in 0..3 {
+            if continuing.status() == GameStatus::Hospitalized {
+                continuing.discharge();
+                loaded.discharge();
+            }
+            continuing.perform_sleep(120).unwrap();
+            loaded.perform_sleep(120).unwrap();
+            assert_eq!(loaded.view(), continuing.view());
+            assert_eq!(loaded.weather, continuing.weather);
+            assert_eq!(loaded.rng.state(), continuing.rng.state());
+        }
+    }
+
+    #[test]
+    fn view_and_save_do_not_consume_rng() {
+        let content = load_content();
+        let session = GameSession::new(content, 912);
+        let before = session.rng.state();
+        let _ = session.view();
+        let save = session.to_save(9120);
+        let _ = save.to_json().unwrap();
+        assert_eq!(session.rng.state(), before);
+    }
+
+    #[test]
+    fn old_weather_save_loads_without_a_temperature_jump() {
+        let content = load_content();
+        let session = GameSession::new(content.clone(), 910);
+        let mut value: serde_json::Value =
+            serde_json::from_str(&session.to_save(910).to_json().unwrap()).unwrap();
+        // 예전 형식: 날씨 종류와 기준 기온만 있고 새 기온 상태 필드는 없다.
+        value["state"]["weather"] = serde_json::json!({
+            "kind": "rain",
+            "base_temperature_c": 10
+        });
+        let json = serde_json::to_string(&value).unwrap();
+        let parsed = SaveFile::from_json(&json).unwrap();
+        assert_eq!(parsed.version, 1);
+        let mut old = GameSession::from_save(content.clone(), parsed).unwrap();
+        // 옛 표시 기온 10 + 7시 보정(-1) = 9°C가 그대로 이어진다.
+        assert_eq!(old.view().weather.kind, crate::weather::WeatherKind::Rain);
+        assert_eq!(old.view().weather.temperature_c, 9);
+        assert!(old.weather.legacy_base_temperature_c.is_none());
+
+        let resaved = old.to_save(911).to_json().unwrap();
+        assert!(!resaved.contains("base_temperature_c"));
+        let mut reloaded =
+            GameSession::from_save(content, SaveFile::from_json(&resaved).unwrap()).unwrap();
+        assert_eq!(reloaded.view(), old.view());
+        old.perform_sleep(60).unwrap();
+        reloaded.perform_sleep(60).unwrap();
+        assert_eq!(old.view(), reloaded.view());
+        assert_eq!(old.weather, reloaded.weather);
     }
 
     #[test]

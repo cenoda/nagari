@@ -1,0 +1,19 @@
+{
+  "source": "기상청 1991~2020년 평년값(울릉도), 영어 위키백과 Ulleungdo 문서에서 옮김",
+  "record_high_c_tenths": 354,
+  "record_low_c_tenths": -136,
+  "months": [
+    { "month": 1, "mean_c_tenths": 17, "high_c_tenths": 44, "low_c_tenths": -5, "precip_days_tenths": 188, "snow_days_tenths": 177 },
+    { "month": 2, "mean_c_tenths": 25, "high_c_tenths": 56, "low_c_tenths": 0, "precip_days_tenths": 145, "snow_days_tenths": 132 },
+    { "month": 3, "mean_c_tenths": 58, "high_c_tenths": 96, "low_c_tenths": 29, "precip_days_tenths": 120, "snow_days_tenths": 74 },
+    { "month": 4, "mean_c_tenths": 111, "high_c_tenths": 151, "low_c_tenths": 78, "precip_days_tenths": 90, "snow_days_tenths": 10 },
+    { "month": 5, "mean_c_tenths": 158, "high_c_tenths": 197, "low_c_tenths": 125, "precip_days_tenths": 86, "snow_days_tenths": 0 },
+    { "month": 6, "mean_c_tenths": 191, "high_c_tenths": 225, "low_c_tenths": 165, "precip_days_tenths": 86, "snow_days_tenths": 0 },
+    { "month": 7, "mean_c_tenths": 227, "high_c_tenths": 255, "low_c_tenths": 205, "precip_days_tenths": 120, "snow_days_tenths": 0 },
+    { "month": 8, "mean_c_tenths": 238, "high_c_tenths": 269, "low_c_tenths": 217, "precip_days_tenths": 116, "snow_days_tenths": 0 },
+    { "month": 9, "mean_c_tenths": 200, "high_c_tenths": 232, "low_c_tenths": 177, "precip_days_tenths": 106, "snow_days_tenths": 0 },
+    { "month": 10, "mean_c_tenths": 154, "high_c_tenths": 188, "low_c_tenths": 130, "precip_days_tenths": 93, "snow_days_tenths": 1 },
+    { "month": 11, "mean_c_tenths": 99, "high_c_tenths": 132, "low_c_tenths": 74, "precip_days_tenths": 131, "snow_days_tenths": 34 },
+    { "month": 12, "mean_c_tenths": 43, "high_c_tenths": 72, "low_c_tenths": 19, "precip_days_tenths": 182, "snow_days_tenths": 131 }
+  ]
+}

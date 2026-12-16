@@ -92,6 +92,7 @@ body {
 }
 
 .weather[data-kind="rain"],
+.weather[data-kind="snow"],
 .weather[data-kind="windy"] {
   color: var(--sea);
 }

@@ -1,6 +1,6 @@
 // `nagari-core`의 GameView DTO와 1:1로 대응하는 타입. UI는 이 값을 표시만 한다.
 
-export type WeatherKind = "clear" | "cloudy" | "rain" | "windy";
+export type WeatherKind = "clear" | "cloudy" | "rain" | "snow" | "windy";
 export type LogKind = "system" | "travel" | "action" | "weather" | "danger";
 export type ChangeTone = "positive" | "negative" | "neutral";
 export type GameStatus = "alive" | "hospitalized" | "deceased";

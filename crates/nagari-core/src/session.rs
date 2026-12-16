@@ -6,13 +6,16 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::action::{self, ActionDef, ActionOutcome};
+use crate::climate::ClimateNormals;
 use crate::content::Content;
 use crate::item::{ITEM_SLOTS, ItemDef, ItemSlot, Items};
 use crate::player::{Player, VITAL_KINDS, VitalKind, VitalLevel};
 use crate::rng::CoreRng;
 use crate::solar::SolarTerms;
 use crate::time::{GameDateTime, minute_label};
-use crate::weather::{WEATHER_INTERVAL_MINUTES, Weather, WeatherKind};
+use crate::weather::{
+    WEATHER_INTERVAL_MINUTES, Weather, WeatherKind, minutes_until_next_weather_slot,
+};
 use crate::world::{MapPosition, World};
 
 /// 시드를 지정하지 않았을 때 쓰는 기본 시드.
@@ -377,6 +380,7 @@ pub struct GameSession {
     pub(crate) actions: Vec<ActionDef>,
     pub(crate) items: Items,
     pub(crate) solar: SolarTerms,
+    pub(crate) climate: ClimateNormals,
     pub(crate) player: Player,
     pub(crate) clock: GameDateTime,
     pub(crate) turn: u32,
@@ -426,9 +430,10 @@ impl GameSession {
             actions,
             items,
             solar,
+            climate,
         } = content;
         let mut rng = CoreRng::from_seed(seed);
-        let weather = Weather::generate(&mut rng, start.season(), start.hour);
+        let weather = Weather::initial(&climate, &start, &mut rng);
         let location = world.start_location().to_string();
         let location_name = world
             .location(&location)
@@ -444,12 +449,13 @@ impl GameSession {
             actions,
             items,
             solar,
+            climate,
             player,
             clock: start,
             turn: 0,
             seed,
             weather,
-            minutes_until_weather_change: WEATHER_INTERVAL_MINUTES,
+            minutes_until_weather_change: minutes_until_next_weather_slot(&start),
             rng,
             status: GameStatus::Alive,
             location,
@@ -482,7 +488,7 @@ impl GameSession {
         let weather_text = format!(
             "지금 날씨는 {}, 기온은 {}°C.",
             session.weather.kind.label(),
-            session.weather.ambient_temperature_c(session.clock.hour)
+            session.ambient_temperature_c()
         );
         session.push_log(LogKind::Weather, weather_text);
         session
@@ -660,7 +666,7 @@ impl GameSession {
             weather: WeatherView {
                 kind: self.weather.kind,
                 label: self.weather.kind.label().to_string(),
-                temperature_c: self.weather.ambient_temperature_c(self.clock.hour),
+                temperature_c: self.ambient_temperature_c(),
             },
             zone,
             zones,
@@ -1803,16 +1809,22 @@ impl GameSession {
         );
     }
 
+    /// 현재 표시 기온(정수 °C).
+    fn ambient_temperature_c(&self) -> i16 {
+        self.weather
+            .ambient_temperature_c(&self.climate, &self.clock)
+    }
+
     /// 지금 장소와 날씨·복장에 따른 체온 쾌적 목표.
     fn comfort_target(&self) -> i32 {
         if !self.walking_outdoors && self.world.is_sheltered(&self.location) {
             return 50;
         }
-        let ambient = i32::from(self.weather.ambient_temperature_c(self.clock.hour));
+        let ambient = i32::from(self.ambient_temperature_c());
         let warmth = self.player.inventory.warmth_sum(&self.items);
         let mut target =
             50 + (ambient - EXPOSED_COMFORT_AMBIENT_C) * EXPOSED_COMFORT_PER_DEGREE + warmth;
-        if self.weather.kind == WeatherKind::Rain
+        if matches!(self.weather.kind, WeatherKind::Rain | WeatherKind::Snow)
             && self.player.inventory.equipped(ItemSlot::Coat).is_none()
         {
             target -= RAIN_WITHOUT_COAT_PENALTY;
@@ -1949,18 +1961,27 @@ impl GameSession {
     }
 
     fn tick_weather(&mut self) {
+        if self.clock.hour == 0 && self.clock.minute == 0 {
+            self.weather
+                .start_new_day(&mut self.rng, &self.climate, &self.clock);
+        }
+        self.weather.smooth_temperatures(&self.clock);
         self.minutes_until_weather_change = self.minutes_until_weather_change.saturating_sub(1);
         if self.minutes_until_weather_change > 0 {
             return;
         }
-        self.weather = Weather::generate(&mut self.rng, self.clock.season(), self.clock.hour);
+        let previous = self.weather.kind;
+        self.weather
+            .update_weather_slot(&mut self.rng, &self.climate, &self.clock);
         self.minutes_until_weather_change = WEATHER_INTERVAL_MINUTES;
-        let text = format!(
-            "날씨가 바뀌었다: {}, 기온 {}°C.",
-            self.weather.kind.label(),
-            self.weather.ambient_temperature_c(self.clock.hour)
-        );
-        self.push_log(LogKind::Weather, text);
+        if self.weather.kind != previous {
+            let text = format!(
+                "날씨가 바뀌었다: {}, 기온 {}°C.",
+                self.weather.kind.label(),
+                self.ambient_temperature_c()
+            );
+            self.push_log(LogKind::Weather, text);
+        }
     }
 
     fn tick_vitals(&mut self) {
@@ -2505,6 +2526,24 @@ mod tests {
         serde_json::to_string(view).expect("직렬화 가능해야 한다")
     }
 
+    /// 시험에서 원하는 기온(0.1°C)이 나오도록 날씨 상태를 맞춘다.
+    fn set_weather_tenths(session: &mut GameSession, kind: WeatherKind, temperature_tenths: i32) {
+        let mut weather = Weather {
+            kind,
+            anomaly_tenths: 0,
+            anomaly_target_tenths: 0,
+            offset_tenths: kind.temperature_offset_tenths(),
+            wet_day: kind.is_precip(),
+            precip_mask: 0,
+            legacy_base_temperature_c: None,
+        };
+        let base = weather.temperature_tenths(&session.climate, &session.clock);
+        let anomaly = temperature_tenths - base;
+        weather.anomaly_tenths = anomaly;
+        weather.anomaly_target_tenths = anomaly;
+        session.weather = weather;
+    }
+
     /// 집에서 하는 기본 확률짜리 판정 행동. 보정 없이 기본 확률만 바꾼다.
     fn home_check_action(session: &GameSession, base: i32) -> ActionDef {
         let mut def = session
@@ -2635,10 +2674,7 @@ mod tests {
     #[test]
     fn travel_uses_rain_penalty_for_outdoor_routes() {
         let mut session = session(7);
-        session.weather = Weather {
-            kind: WeatherKind::Rain,
-            base_temperature_c: 10,
-        };
+        set_weather_tenths(&mut session, WeatherKind::Rain, 100);
         let start = session.clock;
         let edge = session
             .world
@@ -3060,6 +3096,7 @@ mod tests {
             MINI_ACTIONS,
             MINI_ITEMS,
             &crate::solar::test_json(),
+            &crate::climate::test_json(),
         )
         .expect("시험용 콘텐츠가 읽혀야 한다");
         GameSession::new(content, seed)
@@ -3226,13 +3263,10 @@ mod tests {
         let mut session = session(17);
         assert_eq!(session.comfort_target(), 50);
 
-        session.weather = Weather {
-            kind: WeatherKind::Clear,
-            base_temperature_c: 10,
-        };
+        set_weather_tenths(&mut session, WeatherKind::Clear, 100);
         session.location = "breakwater".to_string();
         let warmth = session.player.inventory.warmth_sum(&session.items);
-        let ambient = i32::from(session.weather.ambient_temperature_c(session.clock.hour));
+        let ambient = i32::from(session.ambient_temperature_c());
         assert_eq!(
             session.comfort_target(),
             (50 + (ambient - EXPOSED_COMFORT_AMBIENT_C) * EXPOSED_COMFORT_PER_DEGREE + warmth)
@@ -3241,14 +3275,11 @@ mod tests {
         assert!(session.comfort_target() < 50);
 
         // 0도에서도 목표치는 0..=100 안에 머문다.
-        session.weather.base_temperature_c = -20;
+        set_weather_tenths(&mut session, WeatherKind::Clear, -200);
         assert_eq!(session.comfort_target(), 0);
 
         // 비가 오는데 외투가 없으면 8만큼 더 춥게 느낀다.
-        session.weather = Weather {
-            kind: WeatherKind::Rain,
-            base_temperature_c: 10,
-        };
+        set_weather_tenths(&mut session, WeatherKind::Rain, 100);
         let with_coat = session.comfort_target();
         let coat_warmth = session
             .items
@@ -3266,13 +3297,64 @@ mod tests {
     }
 
     #[test]
+    fn snow_has_the_same_comfort_penalty_as_rain() {
+        let mut rain = session(200);
+        let mut snow = session(200);
+        for (who, kind) in [
+            (&mut rain, WeatherKind::Rain),
+            (&mut snow, WeatherKind::Snow),
+        ] {
+            set_weather_tenths(who, kind, 100);
+            who.location = "breakwater".to_string();
+        }
+        assert_eq!(rain.comfort_target(), snow.comfort_target());
+        let with_coat = rain.comfort_target();
+        let coat_warmth = rain
+            .items
+            .get("spring_coat")
+            .map_or(0, |definition| definition.warmth);
+        rain.player.inventory.take_equipped(ItemSlot::Coat);
+        snow.player.inventory.take_equipped(ItemSlot::Coat);
+        assert_eq!(rain.comfort_target(), snow.comfort_target());
+        assert_eq!(
+            snow.comfort_target(),
+            (with_coat - coat_warmth - RAIN_WITHOUT_COAT_PENALTY).clamp(0, 100)
+        );
+    }
+
+    #[test]
+    fn weather_log_only_when_kind_actually_changes() {
+        let mut session = session(201);
+        session.clock = GameDateTime::new(2007, 3, 1, 12, 0).unwrap();
+        set_weather_tenths(&mut session, WeatherKind::Rain, 100);
+        session.weather.wet_day = true;
+        session.weather.precip_mask = 1 << 3;
+        session.minutes_until_weather_change = 1;
+        let log_len = session.log.len();
+
+        session.advance_minutes(1);
+        assert_eq!(session.weather.kind, WeatherKind::Rain);
+        assert_eq!(session.log.len(), log_len, "같은 날씨면 로그가 없어야 한다");
+        assert!(
+            !session
+                .latest_changes
+                .iter()
+                .any(|change| change.label == "날씨")
+        );
+
+        session.weather.kind = WeatherKind::Clear;
+        session.minutes_until_weather_change = 1;
+        session.advance_minutes(1);
+        assert_eq!(session.weather.kind, WeatherKind::Rain);
+        assert_eq!(session.log.len(), log_len + 1);
+        assert!(session.log.last().unwrap().text.contains("날씨가 바뀌었다"));
+    }
+
+    #[test]
     fn march_daytime_breakwater_is_colder_than_home_even_with_the_cap() {
         let mut session = session(21);
-        session.weather = Weather {
-            kind: WeatherKind::Clear,
-            base_temperature_c: 13,
-        };
         session.clock.hour = 12;
+        set_weather_tenths(&mut session, WeatherKind::Clear, 150);
         let cap = session
             .player
             .inventory
@@ -3291,10 +3373,7 @@ mod tests {
     #[test]
     fn walking_an_outdoor_route_counts_as_exposed() {
         let mut session = session(22);
-        session.weather = Weather {
-            kind: WeatherKind::Windy,
-            base_temperature_c: 5,
-        };
+        set_weather_tenths(&mut session, WeatherKind::Windy, 50);
         session.minutes_until_weather_change = 10_000;
         assert_eq!(session.location, "home");
         assert_eq!(session.comfort_target(), 50);
@@ -3326,10 +3405,7 @@ mod tests {
     #[test]
     fn temperature_drifts_toward_the_comfort_target() {
         let mut session = session(18);
-        session.weather = Weather {
-            kind: WeatherKind::Clear,
-            base_temperature_c: 12,
-        };
+        set_weather_tenths(&mut session, WeatherKind::Clear, 120);
         // 시험이 날씨 변화에 흔들리지 않도록 바뀌는 시각을 미룬다.
         session.minutes_until_weather_change = 10_000;
         session.location = "breakwater".to_string();

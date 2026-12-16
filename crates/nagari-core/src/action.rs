@@ -7,6 +7,8 @@ use crate::weather::WeatherKind;
 
 /// 야외 이동·행동에 비가 올 때의 시간 보정(%).
 pub const RAIN_OUTDOOR_PENALTY_PERCENT: i32 = 50;
+/// 야외 이동·행동에 눈이 올 때의 시간 보정(%). 기본값은 비와 같다.
+pub const SNOW_OUTDOOR_PENALTY_PERCENT: i32 = 50;
 /// 야외 이동·행동에 바람이 불 때의 시간 보정(%).
 pub const WIND_OUTDOOR_PENALTY_PERCENT: i32 = 20;
 /// 통증이 심할 때의 시간 보정(%).
@@ -223,6 +225,7 @@ pub fn duration_penalty_percent(outdoor: bool, weather: WeatherKind, vitals: &Vi
     if outdoor {
         match weather {
             WeatherKind::Rain => percent += RAIN_OUTDOOR_PENALTY_PERCENT,
+            WeatherKind::Snow => percent += SNOW_OUTDOOR_PENALTY_PERCENT,
             WeatherKind::Windy => percent += WIND_OUTDOOR_PENALTY_PERCENT,
             WeatherKind::Clear | WeatherKind::Cloudy => {}
         }
@@ -324,10 +327,13 @@ mod tests {
     }
 
     #[test]
-    fn rain_increases_outdoor_duration_only() {
+    fn rain_and_snow_increase_outdoor_duration_only() {
         let vitals = Vitals::starter();
         assert_eq!(modified_minutes(10, true, WeatherKind::Rain, &vitals), 15);
         assert_eq!(modified_minutes(10, false, WeatherKind::Rain, &vitals), 10);
+        assert_eq!(modified_minutes(10, true, WeatherKind::Snow, &vitals), 15);
+        assert_eq!(modified_minutes(10, false, WeatherKind::Snow, &vitals), 10);
+        assert_eq!(SNOW_OUTDOOR_PENALTY_PERCENT, RAIN_OUTDOOR_PENALTY_PERCENT);
         assert_eq!(modified_minutes(10, true, WeatherKind::Windy, &vitals), 12);
         assert_eq!(modified_minutes(10, true, WeatherKind::Clear, &vitals), 10);
     }
