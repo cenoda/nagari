@@ -52,6 +52,34 @@ pub fn render_view(view: &GameView) -> String {
         .collect();
     let _ = writeln!(out, "신체: {}", vitals.join(" | "));
 
+    // 통장과 대출
+    let finance = &view.finance;
+    let mut money = vec![
+        format!("통장 {}원", format_krw(finance.account_krw)),
+        format!(
+            "빚 {}원({})",
+            format_krw(finance.debt_krw),
+            finance.stage_label
+        ),
+    ];
+    if finance.unpaid_krw > 0 {
+        money.push(format!("밀린 돈 {}원", format_krw(finance.unpaid_krw)));
+    }
+    if let Some(next) = &finance.next_payment_text {
+        money.push(format!("다음 상환 {next}"));
+    }
+    money.extend(finance.deadline_text.clone());
+    money.push(format!("배: {}", finance.boat_text));
+    money.extend(finance.credit_text.clone());
+    let _ = writeln!(out, "수협: {}", money.join(" | "));
+    if let Some(branch) = &finance.branch {
+        let state = branch
+            .closed_reason
+            .as_deref()
+            .unwrap_or("열림 (bank-deposit, bank-withdraw, repay <금액>)");
+        let _ = writeln!(out, "창구: {state}");
+    }
+
     // 직전 턴 결과 및 변화
     if !view.latest_events.is_empty() {
         let _ = writeln!(out, "결과:");

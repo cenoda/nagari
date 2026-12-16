@@ -2,7 +2,13 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
-import type { CommandResult, GameStatus, SaveSlotEntry, SaveSlotId } from "../types.ts";
+import type {
+  CommandResult,
+  GameStatus,
+  PlayerGender,
+  SaveSlotEntry,
+  SaveSlotId,
+} from "../types.ts";
 import { describeError, element, objectParticle, requireElement } from "./dom.ts";
 
 const saveTimeFormatter = new Intl.DateTimeFormat("ko-KR", {
@@ -60,12 +66,26 @@ export function createSaveController(deps: SaveControllerDeps): SaveController {
   const saveList = requireElement<HTMLUListElement>("save-list");
   const saveConfirm = requireElement<HTMLDivElement>("save-confirm");
   const saveConfirmMessage = requireElement<HTMLParagraphElement>("save-confirm-message");
+  const genderPicker = requireElement<HTMLDivElement>("new-game-gender");
+  const genderButtons = Array.from(
+    genderPicker.querySelectorAll<HTMLButtonElement>(".gender-option"),
+  );
   const saveConfirmOk = requireElement<HTMLButtonElement>("save-confirm-ok");
   const saveConfirmCancel = requireElement<HTMLButtonElement>("save-confirm-cancel");
   const newGameButton = requireElement<HTMLButtonElement>("new-game-button");
 
   let pendingSaveConfirm: (() => Promise<void>) | null = null;
   let saveButtons: HTMLButtonElement[] = [];
+  let selectedGender: PlayerGender = "male";
+
+  function setSelectedGender(gender: PlayerGender): void {
+    selectedGender = gender;
+    for (const button of genderButtons) {
+      const active = button.dataset["gender"] === gender;
+      button.classList.toggle("is-selected", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+  }
 
   function isOpen(): boolean {
     return !saveOverlay.hidden;
@@ -74,12 +94,18 @@ export function createSaveController(deps: SaveControllerDeps): SaveController {
   function clearSaveConfirm(): void {
     pendingSaveConfirm = null;
     saveConfirm.hidden = true;
+    genderPicker.hidden = true;
     saveConfirmMessage.textContent = "";
   }
 
-  function askSaveConfirm(message: string, action: () => Promise<void>): void {
+  function askSaveConfirm(
+    message: string,
+    action: () => Promise<void>,
+    showGenderPicker = false,
+  ): void {
     pendingSaveConfirm = action;
     saveConfirmMessage.textContent = message;
+    genderPicker.hidden = !showGenderPicker;
     saveConfirm.hidden = false;
     saveConfirmCancel.focus();
   }
@@ -207,6 +233,9 @@ export function createSaveController(deps: SaveControllerDeps): SaveController {
     newGameButton.disabled = value;
     saveConfirmOk.disabled = value;
     saveConfirmCancel.disabled = value;
+    for (const button of genderButtons) {
+      button.disabled = value;
+    }
     for (const button of saveButtons) {
       button.disabled = value || button.dataset["locked"] === "true";
     }
@@ -241,15 +270,27 @@ export function createSaveController(deps: SaveControllerDeps): SaveController {
     }
   });
 
+  for (const button of genderButtons) {
+    button.addEventListener("click", () => {
+      const value = button.dataset["gender"];
+      if (value === "male" || value === "female") {
+        setSelectedGender(value);
+      }
+    });
+  }
+
   newGameButton.addEventListener("click", () => {
     askSaveConfirm(
-      "새 게임을 시작할까요? 현재 진행(자동 저장)은 대체되고 수동 슬롯은 유지됩니다.",
+      "새 게임을 시작할까요? 주인공 성별을 고를 수 있으며 현재 진행(자동 저장)은 대체되고 수동 슬롯은 유지됩니다.",
       async () => {
-        const ok = await deps.runCommand(() => invoke<CommandResult>("new_game", { seed: null }));
+        const ok = await deps.runCommand(() =>
+          invoke<CommandResult>("new_game", { seed: null, gender: selectedGender }),
+        );
         if (ok) {
           close();
         }
       },
+      true,
     );
   });
 

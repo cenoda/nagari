@@ -1018,3 +1018,89 @@ fn shore_fishing_logs_single_catch_line_without_duplicate_grant() {
             .any(|entry| entry.text.contains("개는 두고 왔다"))
     );
 }
+
+#[test]
+fn consecutive_same_meals_reduce_satiety_and_add_stress() {
+    let mut session = session(77);
+    for action in &mut session.actions {
+        if action.id == "cook_ramyeon" || action.id == "cook_egg_rice" {
+            action.base_success_chance = 100;
+            action.chance_modifiers.clear();
+            action.base_minutes = 1;
+        }
+    }
+
+    // 라면 4번 + 계란밥 1번 재료 준비.
+    for _ in 0..4 {
+        session.player.inventory.add_carried("ramyeon", 0);
+        session.player.inventory.add_carried("eggs", 0);
+    }
+    session.player.inventory.add_carried("instant_rice", 0);
+    session.player.inventory.add_carried("eggs", 0);
+
+    // 1회차: 정상 회복(-20), 기본 스트레스 -2(추가 없음).
+    session.player.vitals.hunger = 50;
+    session.player.vitals.stress = 10;
+    let view = session.perform_action("cook_ramyeon").unwrap();
+    assert_eq!(session.player.vitals.hunger, 30);
+    assert_eq!(session.player.vitals.stress, 8);
+    assert_eq!(session.player.same_meal_streak, 1);
+    assert!(
+        !view
+            .latest_events
+            .iter()
+            .any(|entry| entry.text.contains("물린다") || entry.text.contains("물려서"))
+    );
+
+    // 2회차: 75%(-15), 기본 -2 + 추가 +3 = +1.
+    session.player.vitals.hunger = 50;
+    session.player.vitals.stress = 10;
+    let view = session.perform_action("cook_ramyeon").unwrap();
+    assert_eq!(session.player.vitals.hunger, 35);
+    assert_eq!(session.player.vitals.stress, 11);
+    assert_eq!(session.player.same_meal_streak, 2);
+    assert!(
+        view.latest_events
+            .iter()
+            .any(|entry| entry.text.contains("조금 물린다"))
+    );
+
+    // 3회차: 50%(-10), 기본 -2 + 추가 +6 = +4.
+    session.player.vitals.hunger = 50;
+    session.player.vitals.stress = 10;
+    let view = session.perform_action("cook_ramyeon").unwrap();
+    assert_eq!(session.player.vitals.hunger, 40);
+    assert_eq!(session.player.vitals.stress, 14);
+    assert_eq!(session.player.same_meal_streak, 3);
+    assert!(
+        view.latest_events
+            .iter()
+            .any(|entry| entry.text.contains("속이 더부룩하다"))
+    );
+
+    // 4회차: 최소 25%(-5), 기본 -2 + 추가 +9(상한) = +7.
+    session.player.vitals.hunger = 50;
+    session.player.vitals.stress = 10;
+    session.perform_action("cook_ramyeon").unwrap();
+    assert_eq!(session.player.vitals.hunger, 45);
+    assert_eq!(session.player.vitals.stress, 17);
+    assert_eq!(session.player.same_meal_streak, 4);
+
+    // 다른 음식(계란밥)을 먹으면 연속 기록이 초기화되고 정상 회복(-18), 기본 스트레스 -2.
+    session.player.vitals.hunger = 50;
+    session.player.vitals.stress = 10;
+    let view = session.perform_action("cook_egg_rice").unwrap();
+    assert_eq!(session.player.vitals.hunger, 32);
+    assert_eq!(session.player.vitals.stress, 8);
+    assert_eq!(
+        session.player.last_meal_id.as_deref(),
+        Some("cook_egg_rice")
+    );
+    assert_eq!(session.player.same_meal_streak, 1);
+    assert!(
+        !view
+            .latest_events
+            .iter()
+            .any(|entry| entry.text.contains("물린다") || entry.text.contains("물려서"))
+    );
+}

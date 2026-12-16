@@ -1,6 +1,7 @@
 //! 게임 세션: 턴 실행, 시간 진행, 상태 스냅숏.
 
 mod actions;
+mod banking;
 mod inventory;
 mod text;
 mod tick;
@@ -18,14 +19,16 @@ use crate::action::ActionDef;
 use crate::balance::Balance;
 use crate::climate::ClimateNormals;
 use crate::content::Content;
+use crate::finance::{FinanceDef, FinanceState};
 use crate::item::{ItemSlot, Items};
-use crate::player::Player;
+use crate::player::{Player, PlayerGender};
 use crate::rng::CoreRng;
 use crate::solar::SolarTerms;
 use crate::time::GameDateTime;
 use crate::weather::{Weather, WeatherKind, minutes_until_next_weather_slot};
 use crate::world::World;
 
+pub use self::banking::{BranchView, FinanceView};
 use self::text::{object_particle, subject_particle, topic_particle};
 pub use self::view::{
     ActionView, ChangeView, ExitView, GameView, ItemView, LocationView, LogView, PlayerView,
@@ -177,6 +180,16 @@ pub enum SessionError {
     NotEnoughCash { available: i64 },
     /// 보관함에 둔 돈이 모자란다.
     NotEnoughStoredCash { available: i64 },
+    /// 수협 창구가 있는 곳이 아니다.
+    NotAtBank,
+    /// 창구가 닫혀 있다.
+    BankClosed { reason: String },
+    /// 통장 잔액이 모자란다.
+    NotEnoughAccount { available: i64 },
+    /// 남은 빚보다 많이 갚으려 했다.
+    RepayTooMuch { payoff: i64 },
+    /// 갚을 빚이 없다.
+    NoDebt,
     /// 잘 수 있는 시간이 아니다.
     InvalidSleepMinutes { minutes: u32 },
     /// 잘 수 없는 장소다.
@@ -285,6 +298,15 @@ impl fmt::Display for SessionError {
             SessionError::NotEnoughStoredCash { available } => {
                 write!(f, "보관함에 둔 돈이 모자란다 (보관한 돈 {available}원)")
             }
+            SessionError::NotAtBank => write!(f, "수협 창구에서만 할 수 있다"),
+            SessionError::BankClosed { reason } => write!(f, "{reason}"),
+            SessionError::NotEnoughAccount { available } => {
+                write!(f, "통장 잔액이 모자란다 (잔액 {available}원)")
+            }
+            SessionError::RepayTooMuch { payoff } => {
+                write!(f, "남은 빚보다 많다 (남은 빚 {payoff}원)")
+            }
+            SessionError::NoDebt => write!(f, "갚을 빚이 없다"),
             SessionError::InvalidSleepMinutes { minutes } => {
                 write!(
                     f,
@@ -340,6 +362,8 @@ struct TurnSnapshot {
     location: String,
     weather_kind: WeatherKind,
     player: Player,
+    account_krw: i64,
+    debt_krw: i64,
 }
 
 /// 생체리듬 구간별 수치.
@@ -415,6 +439,7 @@ pub struct GameSession {
     pub(crate) solar: SolarTerms,
     pub(crate) climate: ClimateNormals,
     pub(crate) balance: Balance,
+    pub(crate) finance_def: FinanceDef,
     pub(crate) player: Player,
     pub(crate) clock: GameDateTime,
     pub(crate) turn: u32,
@@ -452,12 +477,21 @@ pub struct GameSession {
     pub(crate) night_away_minutes: u32,
     /// 행동별 마지막 완료 날짜(1970-01-01 기준 일수). 쿨다운 계산에 쓴다.
     pub(crate) action_cooldowns: BTreeMap<String, i64>,
+    /// 수협 통장과 배 대출.
+    pub(crate) finance: FinanceState,
 }
 
 impl GameSession {
     /// 기본 시작 시각으로 새 게임을 만든다.
     pub fn new(content: Content, seed: u64) -> Self {
-        Self::with_start(content, seed, GameDateTime::start())
+        Self::with_gender(content, seed, PlayerGender::default())
+    }
+
+    /// 성별을 지정해 새 게임을 만든다.
+    pub fn with_gender(content: Content, seed: u64, gender: PlayerGender) -> Self {
+        let mut session = Self::with_start(content, seed, GameDateTime::start());
+        session.player.gender = gender;
+        session
     }
 
     /// 시작 시각을 지정해 새 게임을 만든다.
@@ -469,7 +503,9 @@ impl GameSession {
             solar,
             climate,
             balance,
+            finance: finance_def,
         } = content;
+        let finance = FinanceState::opening(&finance_def, start.date());
         let mut rng = CoreRng::from_seed(seed);
         let weather = Weather::initial(&climate, &start, &mut rng);
         let location = world.start_location().to_string();
@@ -491,6 +527,7 @@ impl GameSession {
             solar,
             climate,
             balance,
+            finance_def,
             player,
             clock: start,
             turn: 0,
@@ -519,6 +556,7 @@ impl GameSession {
             fatigue_remainder: 0,
             night_away_minutes: 0,
             action_cooldowns: BTreeMap::new(),
+            finance,
         };
 
         let opening = format!(
@@ -534,6 +572,7 @@ impl GameSession {
             session.ambient_temperature_c()
         );
         session.push_log(LogKind::Weather, weather_text);
+        session.push_opening_story();
         session
     }
 
@@ -570,6 +609,8 @@ impl GameSession {
             location: self.location.clone(),
             weather_kind: self.weather.kind,
             player: self.player.clone(),
+            account_krw: self.finance.account_krw,
+            debt_krw: self.finance.payoff_krw(),
         }
     }
 

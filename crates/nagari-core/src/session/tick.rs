@@ -46,7 +46,7 @@ impl GameSession {
     }
 
     /// 1분을 보낸다. 구간 [t, t+1)의 낮·밤은 t 기준으로 정한 뒤 시계를
-    /// 밀고 날씨·기존 스탯·생리·부재를 순서대로 처리한 뒤 일출이면 도난을 정산한다.
+    /// 밀고 날씨·기존 스탯·생리·부재를 순서대로 처리한 뒤 도난과 금융을 차례로 정산한다.
     pub(super) fn tick_minute(&mut self, asleep: bool, sleep_recovery_rate: u32) {
         let night = self.solar.is_night(&self.clock);
         let traveling = self.traveling;
@@ -56,6 +56,7 @@ impl GameSession {
         self.tick_physiology(night, asleep, sleep_recovery_rate);
         self.tick_absence(night, traveling);
         self.settle_theft_if_sunrise();
+        self.tick_finance();
     }
 
     /// 생체리듬과 피로를 1분치 바꾼다. 낮·밤은 분이 시작되던 때 기준이다.

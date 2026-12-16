@@ -31,6 +31,9 @@ pub struct LocationDef {
     /// 잘 곳으로 지정된 장소인지. 없으면 false다.
     #[serde(default)]
     pub sleep_spot: bool,
+    /// 수협 창구가 있는 장소인지. 전체에서 많아야 하나다.
+    #[serde(default)]
+    pub bank_branch: bool,
     /// 집 보관함. 보관함이 있는 장소는 전체에서 하나뿐이다.
     #[serde(default)]
     pub storage: Option<StorageDef>,
@@ -148,6 +151,9 @@ impl World {
         }
         if storage_count > 1 {
             return Err("보관함이 있는 장소가 두 군데 이상이다".to_string());
+        }
+        if location_map.values().filter(|def| def.bank_branch).count() > 1 {
+            return Err("수협 창구가 있는 장소가 두 군데 이상이다".to_string());
         }
 
         for (location_id, location) in &location_map {
@@ -302,6 +308,7 @@ mod tests {
             map: MapPosition { x: 0, y: 0 },
             sheltered: false,
             sleep_spot: false,
+            bank_branch: false,
             storage: None,
             connections,
         }
@@ -386,6 +393,25 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn rejects_two_bank_branches() {
+        let mut home = location("home", "village", vec![]);
+        let mut hall = location("hall", "village", vec![]);
+        home.bank_branch = true;
+        assert!(
+            World::new(
+                vec![zone("village")],
+                vec![home.clone(), hall.clone()],
+                "home",
+                "home"
+            )
+            .is_ok()
+        );
+        hall.bank_branch = true;
+        let error = World::new(vec![zone("village")], vec![home, hall], "home", "home");
+        assert!(error.unwrap_err().contains("수협 창구"));
     }
 
     #[test]

@@ -251,6 +251,18 @@ impl Runner {
                 Ok(view) => self.emit_view(out, &view)?,
                 Err(error) => self.emit_error(out, &error.to_string())?,
             },
+            Command::BankDeposit(amount) => match self.session.bank_deposit(amount) {
+                Ok(view) => self.emit_view(out, &view)?,
+                Err(error) => self.emit_error(out, &error.to_string())?,
+            },
+            Command::BankWithdraw(amount) => match self.session.bank_withdraw(amount) {
+                Ok(view) => self.emit_view(out, &view)?,
+                Err(error) => self.emit_error(out, &error.to_string())?,
+            },
+            Command::BankRepay(amount) => match self.session.bank_repay(amount) {
+                Ok(view) => self.emit_view(out, &view)?,
+                Err(error) => self.emit_error(out, &error.to_string())?,
+            },
             Command::LeaveHospital => {
                 let view = self.session.discharge();
                 self.emit_view(out, &view)?;

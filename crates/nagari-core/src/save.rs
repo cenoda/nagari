@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::balance::Balance;
 use crate::content::Content;
+use crate::finance::FinanceState;
 use crate::item::{ITEM_SLOTS, ItemInstance, ItemSlot};
 use crate::player::Player;
 use crate::rng::{CoreRng, RngState};
@@ -75,6 +76,9 @@ pub struct SaveState {
     /// 행동별 마지막 완료 날짜(1970-01-01 기준 일수). 옛날 세이브에는 없어 비어 있다.
     #[serde(default)]
     pub(crate) action_cooldowns: BTreeMap<String, i64>,
+    /// 수협 통장과 배 대출. 옛날 세이브에는 없어 불러온 날짜로 새로 만든다.
+    #[serde(default)]
+    pub(crate) finance: Option<FinanceState>,
 }
 
 /// 옛날 세이브에 없는 체온 피해 주기 기본값.
@@ -148,6 +152,10 @@ pub enum SaveError {
     InvalidSkillXp { skill: String, xp: i32 },
     /// 체온 피해 카운터가 올바르지 않다.
     InvalidTemperatureDamageTick(u32),
+    /// 연속 식사 기록이 서로 맞지 않는다.
+    InvalidDietState,
+    /// 통장·대출 기록이 서로 맞지 않는다.
+    InvalidFinanceState,
 }
 
 impl fmt::Display for SaveError {
@@ -207,6 +215,12 @@ impl fmt::Display for SaveError {
             }
             SaveError::InvalidTemperatureDamageTick(tick) => {
                 write!(f, "세이브의 체온 피해 카운터가 올바르지 않다: {tick}")
+            }
+            SaveError::InvalidDietState => {
+                write!(f, "세이브의 식단 기록이 올바르지 않다")
+            }
+            SaveError::InvalidFinanceState => {
+                write!(f, "세이브의 통장·대출 기록이 올바르지 않다")
             }
         }
     }
@@ -285,6 +299,7 @@ impl GameSession {
                 fatigue_remainder: self.fatigue_remainder,
                 night_away_minutes: self.night_away_minutes,
                 action_cooldowns: self.action_cooldowns.clone(),
+                finance: Some(self.finance.clone()),
             },
         }
     }
@@ -393,6 +408,21 @@ impl GameSession {
                 });
             }
         }
+        let diet_valid = match &state.player.last_meal_id {
+            None => state.player.same_meal_streak == 0,
+            Some(id) => !id.is_empty() && state.player.same_meal_streak >= 1,
+        };
+        if !diet_valid {
+            return Err(SaveError::InvalidDietState);
+        }
+        let today = state.clock.date();
+        if state
+            .finance
+            .as_ref()
+            .is_some_and(|finance| !finance.is_consistent(today))
+        {
+            return Err(SaveError::InvalidFinanceState);
+        }
         // 체온 피해 주기는 밸런스 수치에 따라 달라질 수 있으므로 저장값은
         // 0이 아닌 합리적 범위만 검사하고, 복원할 때 현재 설정 이하로 맞춘다.
         if state.temperature_damage_tick == 0 || state.temperature_damage_tick > 24 * 60 {
@@ -431,13 +461,19 @@ impl GameSession {
             .temperature_damage_tick
             .min(content.balance.condition.temperature_damage_minutes);
 
-        Ok(Self {
+        let lacks_loan = state.finance.is_none();
+        let finance = state
+            .finance
+            .unwrap_or_else(|| FinanceState::opening(&content.finance, today));
+
+        let mut session = Self {
             world: content.world,
             actions: content.actions,
             items: content.items,
             solar: content.solar,
             climate: content.climate,
             balance: content.balance,
+            finance_def: content.finance,
             player: state.player,
             clock: state.clock,
             turn: state.turn,
@@ -466,7 +502,12 @@ impl GameSession {
             fatigue_remainder: state.fatigue_remainder,
             night_away_minutes: state.night_away_minutes,
             action_cooldowns: state.action_cooldowns,
-        })
+            finance,
+        };
+        if lacks_loan && session.status != GameStatus::Deceased {
+            session.push_loan_catch_up_log();
+        }
+        Ok(session)
     }
 }
 
@@ -1342,5 +1383,38 @@ mod tests {
             loaded.temperature_tick,
             loaded.balance.condition.temperature_tick_minutes
         );
+    }
+
+    #[test]
+    fn save_preserves_and_validates_diet_streak() {
+        let content = load_content();
+        let mut session = GameSession::new(content.clone(), 623);
+        session.player.record_meal("cook_ramyeon");
+        session.player.record_meal("cook_ramyeon");
+
+        let save = session.to_save(623);
+        let json = save.to_json().unwrap();
+        let restored =
+            GameSession::from_save(content.clone(), SaveFile::from_json(&json).unwrap()).unwrap();
+        assert_eq!(
+            restored.player.last_meal_id.as_deref(),
+            Some("cook_ramyeon")
+        );
+        assert_eq!(restored.player.same_meal_streak, 2);
+
+        let mut bad_none = save.clone();
+        bad_none.state.player.last_meal_id = None;
+        bad_none.state.player.same_meal_streak = 2;
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_none),
+            Err(SaveError::InvalidDietState)
+        ));
+
+        let mut bad_zero = save;
+        bad_zero.state.player.same_meal_streak = 0;
+        assert!(matches!(
+            GameSession::from_save(content, bad_zero),
+            Err(SaveError::InvalidDietState)
+        ));
     }
 }

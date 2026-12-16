@@ -1,6 +1,7 @@
 // `nagari-core`의 GameView DTO와 1:1로 대응하는 타입. UI는 이 값을 표시만 한다.
 
 export type WeatherKind = "clear" | "cloudy" | "rain" | "snow" | "windy";
+export type PlayerGender = "male" | "female";
 export type LogKind = "system" | "travel" | "action" | "weather" | "danger";
 export type ChangeTone = "positive" | "negative" | "neutral";
 export type GameStatus = "alive" | "hospitalized" | "deceased";
@@ -58,6 +59,7 @@ export interface VitalView {
 }
 
 export interface PlayerView {
+  gender: PlayerGender;
   moneyKrw: number;
   vitals: VitalView[];
   muscle: number;
@@ -98,6 +100,7 @@ export interface SleepOptionView {
 export interface SlotView {
   slot: ItemSlot;
   slotLabel: string;
+  itemId: string | null;
   name: string;
   uid: number | null;
   warmth: number;
@@ -137,6 +140,28 @@ export interface StorageView {
   items: StoredItemView[];
 }
 
+export interface BranchView {
+  open: boolean;
+  closedReason: string | null;
+  canDeposit: boolean;
+  canWithdraw: boolean;
+  canRepay: boolean;
+  repayNote: string | null;
+}
+
+export interface FinanceView {
+  accountKrw: number;
+  debtKrw: number;
+  unpaidKrw: number;
+  stageLabel: string;
+  level: VitalLevel;
+  nextPaymentText: string | null;
+  deadlineText: string | null;
+  boatText: string;
+  creditText: string | null;
+  branch: BranchView | null;
+}
+
 export interface ChangeView {
   label: string;
   value: string;
@@ -174,6 +199,7 @@ export interface GameView {
   equipped: SlotView[];
   carried: ItemView[];
   storage: StorageView | null;
+  finance: FinanceView;
   latestEvents: LogView[];
   latestChanges: ChangeView[];
   log: LogView[];

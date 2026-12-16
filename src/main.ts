@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { CommandResult, GameStatus, GameView } from "./types.ts";
 import { createChoicesController } from "./ui/choices.ts";
 import { describeError, moneyFormatter, requireElement } from "./ui/dom.ts";
+import { createFinanceController } from "./ui/finance.ts";
 import { createInventoryController } from "./ui/inventory.ts";
 import { createLogController } from "./ui/log.ts";
 import { createMapController } from "./ui/map.ts";
@@ -17,7 +18,10 @@ const ui = {
   time: requireElement<HTMLSpanElement>("status-time"),
   daylight: requireElement<HTMLSpanElement>("status-daylight"),
   weather: requireElement<HTMLSpanElement>("status-weather"),
+  weatherIcon: requireElement<HTMLImageElement>("status-weather-icon"),
+  weatherText: requireElement<HTMLSpanElement>("status-weather-text"),
   money: requireElement<HTMLSpanElement>("status-money"),
+  portrait: requireElement<HTMLImageElement>("player-portrait"),
   story: requireElement<HTMLElement>("story"),
   banner: requireElement<HTMLParagraphElement>("status-banner"),
   sceneTitle: requireElement<HTMLHeadingElement>("scene-title"),
@@ -47,6 +51,7 @@ function hideNotice(): void {
 const mapUi = createMapController({ isBusy, runCommand, showNotice });
 const saveUi = createSaveController({ isBusy, setBusy, runCommand, showNotice, hideNotice });
 const inventoryUi = createInventoryController({ isBusy, runCommand });
+const financeUi = createFinanceController({ isBusy, runCommand });
 const choicesUi = createChoicesController({ isBusy, runCommand });
 const logUi = createLogController();
 
@@ -60,9 +65,15 @@ function render(view: GameView): void {
   ui.time.textContent = view.timeText;
   ui.date.textContent = `${view.dateText} · ${view.seasonLabel}`;
   ui.daylight.textContent = `${view.daylightLabel} · ${view.sunriseText} · ${view.sunsetText}`;
-  ui.weather.textContent = `${view.weather.label} ${view.weather.temperatureC}°C`;
+  ui.weatherText.textContent = `${view.weather.label} ${view.weather.temperatureC}°C`;
+  ui.weatherIcon.src = `/art/ui/weather_${view.weather.kind}.png`;
+  ui.weatherIcon.hidden = false;
   ui.weather.dataset["kind"] = view.weather.kind;
   ui.money.textContent = `${moneyFormatter.format(view.player.moneyKrw)}원`;
+  const portraitSrc = `/art/portraits/player/${view.player.gender}.png`;
+  if (!ui.portrait.src.endsWith(portraitSrc)) {
+    ui.portrait.src = portraitSrc;
+  }
 
   ui.sceneZone.textContent = view.zone.name;
   ui.sceneTitle.textContent = view.location.name;
@@ -70,6 +81,7 @@ function render(view: GameView): void {
 
   renderStatus(view.status, view.statusLabel);
   renderVitals(view.player.vitals);
+  financeUi.render(view.finance);
   inventoryUi.renderEquipment(view.equipped);
   mapUi.renderMinimap(view);
   if (choicesUi.isSleepOpen()) {
@@ -98,6 +110,7 @@ function setBusy(value: boolean): void {
   saveUi.setBusy(value);
   choicesUi.setBusy(value);
   inventoryUi.setBusy(value);
+  financeUi.setBusy(value);
 }
 
 async function runCommand(command: () => Promise<CommandResult>): Promise<boolean> {

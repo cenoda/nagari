@@ -30,6 +30,15 @@ pub const VITAL_MIN: i32 = 0;
 /// 스탯 상한.
 pub const VITAL_MAX: i32 = 100;
 
+/// 주인공 성별. 외형 표시에 쓰이며 옛 세이브에는 없어 `Male`로 둔다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerGender {
+    #[default]
+    Male,
+    Female,
+}
+
 /// 주요 스탯.
 ///
 /// `temperature`는 체온·의복 적절성을 함께 반영한 쾌적도 지수다.
@@ -224,6 +233,9 @@ impl Vitals {
 /// 플레이어 전체 상태.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Player {
+    /// 주인공 성별. 옛 세이브에는 없어 기본값(`Male`)으로 둔다.
+    #[serde(default)]
+    pub gender: PlayerGender,
     /// 소지금(원). 스탯이 아니며 0원이 되어도 죽지 않는다.
     pub money_krw: i64,
     pub vitals: Vitals,
@@ -241,6 +253,12 @@ pub struct Player {
     pub traits: Vec<String>,
     /// 들고 있는 물건과 착용한 물건.
     pub inventory: Inventory,
+    /// 마지막으로 먹은 식사 행동 id. 옛 세이브에는 없어 비어 있다.
+    #[serde(default)]
+    pub last_meal_id: Option<String>,
+    /// 같은 식사를 연달아 먹은 횟수. 옛 세이브에는 없어 0으로 둔다.
+    #[serde(default)]
+    pub same_meal_streak: u32,
 }
 
 impl Player {
@@ -253,6 +271,7 @@ impl Player {
         skills.insert("nursing".to_string(), 0);
         skills.insert("cooking".to_string(), 1);
         Self {
+            gender: PlayerGender::default(),
             money_krw: 30_000,
             vitals: Vitals::starter(),
             muscle: 30,
@@ -261,6 +280,8 @@ impl Player {
             skill_xp: BTreeMap::new(),
             traits: vec!["islander".to_string(), "sea_legs".to_string()],
             inventory: Inventory::default(),
+            last_meal_id: None,
+            same_meal_streak: 0,
         }
     }
 
@@ -323,6 +344,17 @@ impl Player {
         if level >= cap {
             self.skill_xp.insert(id.to_string(), 0);
         }
+    }
+
+    /// 식사를 기록하고 같은 음식을 연달아 먹은 횟수(1 이상)를 돌려준다.
+    pub fn record_meal(&mut self, meal_id: &str) -> u32 {
+        if self.last_meal_id.as_deref() == Some(meal_id) {
+            self.same_meal_streak = self.same_meal_streak.saturating_add(1).max(2);
+        } else {
+            self.last_meal_id = Some(meal_id.to_string());
+            self.same_meal_streak = 1;
+        }
+        self.same_meal_streak
     }
 }
 

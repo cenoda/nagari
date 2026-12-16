@@ -1,4 +1,5 @@
 mod activities;
+mod banking;
 mod equipment;
 mod physiology;
 

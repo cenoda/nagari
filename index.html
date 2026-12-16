@@ -15,17 +15,30 @@
           <span id="status-date" class="clock-date">—</span>
         </div>
         <span id="status-daylight" class="daylight">—</span>
-        <span id="status-weather" class="weather">—</span>
+        <span id="status-weather" class="weather">
+          <img id="status-weather-icon" class="pixel-icon weather-icon" width="16" height="16" alt="" hidden />
+          <span id="status-weather-text">—</span>
+        </span>
         <span id="status-money" class="money">—</span>
       </header>
 
       <div id="layout">
         <aside id="body-panel" aria-label="캐릭터와 주변">
           <figure class="portrait">
-            <div class="portrait-canvas" aria-hidden="true"></div>
-            <figcaption class="portrait-caption">캐릭터 도트 자리</figcaption>
+            <div class="portrait-canvas">
+              <img
+                id="player-portrait"
+                class="portrait-image"
+                src="/art/portraits/player/male.png"
+                width="469"
+                height="938"
+                alt="주인공 도트"
+              />
+            </div>
           </figure>
           <ul id="vitals" class="vitals"></ul>
+          <h2 class="panel-heading">수협</h2>
+          <ul id="finance-summary" class="finance-list" aria-label="통장과 대출"></ul>
           <h2 class="panel-heading">착용</h2>
           <ul id="equipment" class="equipment" aria-label="착용한 물건"></ul>
           <svg id="minimap" class="minimap" viewBox="0 0 200 150" role="img" aria-label="미니맵"></svg>
@@ -78,6 +91,26 @@
               <button id="stash-cash-button" type="button" class="item-button">넣기</button>
               <button id="withdraw-cash-button" type="button" class="item-button">꺼내기</button>
             </div>
+            <section id="bank" aria-label="수협 창구" hidden>
+              <h2 class="choices-heading">수협 창구</h2>
+              <p id="bank-closed" class="bank-closed" hidden></p>
+              <ul id="bank-details" class="finance-list bank-details"></ul>
+              <div class="storage-cash">
+                <input
+                  id="bank-amount"
+                  class="storage-cash-input"
+                  type="number"
+                  step="1"
+                  min="1"
+                  inputmode="numeric"
+                  aria-label="창구에서 넣거나 찾거나 갚을 금액"
+                />
+                <button id="bank-deposit-button" type="button" class="item-button">넣기</button>
+                <button id="bank-withdraw-button" type="button" class="item-button">찾기</button>
+                <button id="bank-repay-button" type="button" class="item-button">빚 갚기</button>
+              </div>
+              <p id="bank-note" class="bank-note" hidden></p>
+            </section>
             <h2 id="unequip-heading" class="choices-heading">벗기</h2>
             <ul id="unequip" class="unequip"></ul>
           </section>
@@ -118,6 +151,10 @@
             <ul id="save-list" class="save-list"></ul>
             <div id="save-confirm" class="save-confirm" hidden>
               <p id="save-confirm-message" class="save-confirm-message"></p>
+              <div id="new-game-gender" class="gender-picker" role="radiogroup" aria-label="주인공 성별 선택" hidden>
+                <button type="button" class="save-action-button gender-option is-selected" data-gender="male" aria-pressed="true">남성</button>
+                <button type="button" class="save-action-button gender-option" data-gender="female" aria-pressed="false">여성</button>
+              </div>
               <div class="save-confirm-actions">
                 <button id="save-confirm-ok" type="button" class="save-action-button save-action-danger">확인</button>
                 <button id="save-confirm-cancel" type="button" class="save-action-button">취소</button>

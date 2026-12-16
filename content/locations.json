@@ -145,9 +145,10 @@
       "id": "auction_house",
       "zone_id": "harbor",
       "name": "수협 위판장",
-      "description": "수협 위판장. 파란 플라스틱 상자와 얼음물이 가득하고, 경매 안내판이 걸려 있다.",
+      "description": "수협 위판장. 파란 플라스틱 상자와 얼음물이 가득하고, 경매 안내판이 걸려 있다. 한쪽 구석에는 칸막이를 친 작은 수협 창구가 있다.",
       "map": { "x": 4, "y": 12 },
       "sheltered": true,
+      "bank_branch": true,
       "connections": [
         { "to": "fishing_dock", "base_minutes": 2, "outdoor": true }
       ]

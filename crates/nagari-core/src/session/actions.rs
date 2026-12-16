@@ -164,7 +164,7 @@ impl GameSession {
         self.player.money_krw -= definition.cost_krw;
         // 재료는 성공·실패 모두 쓴다. 판정이 끝난 뒤에 가장 낮은 uid부터 뺀다.
         self.consume_ingredients(&definition);
-        let mut notes = self.apply_outcome(outcome);
+        let mut notes = self.apply_outcome(&definition.id, outcome);
         if let Some(caught) = caught {
             let name = self.item_name(&caught);
             let (taken, _) = self.add_carried_up_to(&caught, 1);
@@ -448,12 +448,42 @@ impl GameSession {
         definition.catch_table.get(index).map(|row| row.id.clone())
     }
 
-    pub(super) fn apply_outcome(&mut self, outcome: &ActionOutcome) -> Vec<String> {
+    pub(super) fn apply_outcome(
+        &mut self,
+        action_id: &str,
+        outcome: &ActionOutcome,
+    ) -> Vec<String> {
+        let mut notes = Vec::new();
+        let mut hunger_delta = outcome.hunger;
+        let mut extra_stress = 0;
+
+        if outcome.hunger < 0 {
+            let streak = self.player.record_meal(action_id);
+            let repeats = i32::try_from(streak.saturating_sub(1)).unwrap_or(i32::MAX);
+            if repeats > 0 {
+                let diet = self.balance.diet;
+                let satiety_percent = (100 - repeats.saturating_mul(diet.satiety_drop_percent))
+                    .max(diet.min_satiety_percent);
+                hunger_delta = -(((-outcome.hunger) * satiety_percent) / 100);
+                extra_stress = repeats
+                    .saturating_mul(diet.stress_per_repeat)
+                    .min(diet.max_stress_penalty);
+                if hunger_delta != outcome.hunger || extra_stress > 0 {
+                    let message = if repeats == 1 {
+                        "또 같은 음식이라 조금 물린다."
+                    } else {
+                        "연달아 같은 음식만 먹었더니 물려서 속이 더부룩하다."
+                    };
+                    notes.push(message.to_string());
+                }
+            }
+        }
+
         let vitals = &mut self.player.vitals;
         vitals.health += outcome.health;
-        vitals.hunger += outcome.hunger;
+        vitals.hunger += hunger_delta;
         vitals.temperature += outcome.temperature;
-        vitals.stress += outcome.stress;
+        vitals.stress += outcome.stress + extra_stress;
         vitals.pain += outcome.pain;
         vitals.clamp();
 
@@ -464,7 +494,6 @@ impl GameSession {
             self.player.gain_skill_xp(&gain.id, gain.amount, &growth);
         }
 
-        let mut notes = Vec::new();
         for consume in &outcome.consume_items {
             self.consume_items(&consume.id, consume.count);
         }

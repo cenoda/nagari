@@ -56,11 +56,37 @@ pub struct GrowthBalance {
     pub skill_levels_per_step: i32,
 }
 
+/// 같은 음식을 연달아 먹을 때의 식단 불이익 수치.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DietBalance {
+    /// 같은 음식을 한 번 더 연달아 먹을 때마다 줄어드는 허기 회복 비율(%).
+    pub satiety_drop_percent: i32,
+    /// 연달아 먹더라도 유지되는 최소 허기 회복 비율(%).
+    pub min_satiety_percent: i32,
+    /// 같은 음식을 한 번 더 연달아 먹을 때마다 더해지는 스트레스.
+    pub stress_per_repeat: i32,
+    /// 식단 불이익으로 한 끼에 더해지는 최대 스트레스.
+    pub max_stress_penalty: i32,
+}
+
+impl Default for DietBalance {
+    fn default() -> Self {
+        Self {
+            satiety_drop_percent: 25,
+            min_satiety_percent: 25,
+            stress_per_repeat: 3,
+            max_stress_penalty: 9,
+        }
+    }
+}
+
 /// 콘텐츠에 실린 난이도 조정 수치.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Balance {
     pub condition: ConditionBalance,
     pub growth: GrowthBalance,
+    #[serde(default)]
+    pub diet: DietBalance,
 }
 
 impl Default for Balance {
@@ -91,6 +117,7 @@ impl Default for Balance {
                 skill_base_xp: 3,
                 skill_levels_per_step: 5,
             },
+            diet: DietBalance::default(),
         }
     }
 }
@@ -157,6 +184,31 @@ impl Balance {
                 return Err(format!("{name}이(가) 1 미만이다: {value}"));
             }
         }
+        let d = &self.diet;
+        if !(0..=100).contains(&d.satiety_drop_percent) {
+            return Err(format!(
+                "satiety_drop_percent가 0~100 범위를 벗어났다: {}",
+                d.satiety_drop_percent
+            ));
+        }
+        if !(0..=100).contains(&d.min_satiety_percent) {
+            return Err(format!(
+                "min_satiety_percent가 0~100 범위를 벗어났다: {}",
+                d.min_satiety_percent
+            ));
+        }
+        if d.stress_per_repeat < 0 {
+            return Err(format!(
+                "stress_per_repeat가 음수다: {}",
+                d.stress_per_repeat
+            ));
+        }
+        if d.max_stress_penalty < 0 {
+            return Err(format!(
+                "max_stress_penalty가 음수다: {}",
+                d.max_stress_penalty
+            ));
+        }
         Ok(())
     }
 }
@@ -182,6 +234,14 @@ mod tests {
 
         let mut balance = Balance::default();
         balance.condition.comfort.exposed_per_degree = 0;
+        assert!(balance.validate().is_err());
+
+        let mut balance = Balance::default();
+        balance.diet.satiety_drop_percent = 101;
+        assert!(balance.validate().is_err());
+
+        let mut balance = Balance::default();
+        balance.diet.stress_per_repeat = -1;
         assert!(balance.validate().is_err());
     }
 }

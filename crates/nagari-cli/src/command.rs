@@ -13,6 +13,9 @@ pub enum Command {
     Take(u64),
     Stash(i64),
     Withdraw(i64),
+    BankDeposit(i64),
+    BankWithdraw(i64),
+    BankRepay(i64),
     LeaveHospital,
     New(Option<u64>),
     Save(String),
@@ -80,6 +83,21 @@ pub fn parse_command(line: &str) -> Result<Option<Command>, String> {
             let amount = parse_i64(token, "금액")?;
             Ok(Some(Command::Withdraw(amount)))
         }
+        "bank-deposit" => {
+            let token = single_token(&cmd, rest, "<amount>")?;
+            let amount = parse_i64(token, "금액")?;
+            Ok(Some(Command::BankDeposit(amount)))
+        }
+        "bank-withdraw" => {
+            let token = single_token(&cmd, rest, "<amount>")?;
+            let amount = parse_i64(token, "금액")?;
+            Ok(Some(Command::BankWithdraw(amount)))
+        }
+        "repay" => {
+            let token = single_token(&cmd, rest, "<amount>")?;
+            let amount = parse_i64(token, "금액")?;
+            Ok(Some(Command::BankRepay(amount)))
+        }
         "leave_hospital" | "discharge" => {
             ensure_no_args(&cmd, rest)?;
             Ok(Some(Command::LeaveHospital))
@@ -127,6 +145,9 @@ pub const fn help_text() -> &'static str {
   take <uid>              보관함에서 물건 꺼내기
   stash <amount>          현금을 보관함에 넣기
   withdraw <amount>       보관함에서 현금 찾기
+  bank-deposit <amount>   수협 창구에서 통장에 넣기
+  bank-withdraw <amount>  수협 창구에서 통장의 돈 찾기
+  repay <amount>          수협 창구에서 빚 갚기
   leave_hospital          보건소에서 퇴원 (별칭: discharge)
   new [seed]              새 게임 시작 (시드 생략 시 기본 시드)
   save <path>             현재 상태를 세이브 JSON으로 저장
@@ -234,6 +255,18 @@ mod tests {
         assert_eq!(
             parse_command("withdraw 2000").unwrap(),
             Some(Command::Withdraw(2000))
+        );
+        assert_eq!(
+            parse_command("bank-deposit 2000").unwrap(),
+            Some(Command::BankDeposit(2000))
+        );
+        assert_eq!(
+            parse_command("bank-withdraw 1000").unwrap(),
+            Some(Command::BankWithdraw(1000))
+        );
+        assert_eq!(
+            parse_command("repay 500").unwrap(),
+            Some(Command::BankRepay(500))
         );
         assert_eq!(
             parse_command("leave_hospital").unwrap(),

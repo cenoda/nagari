@@ -7,6 +7,7 @@ pub mod action;
 pub mod balance;
 pub mod climate;
 pub mod content;
+pub mod finance;
 pub mod item;
 pub mod player;
 pub mod rng;
@@ -18,18 +19,20 @@ pub mod weather;
 pub mod world;
 
 pub use action::{ActionDef, ActionOutcome, CatchRow, ChanceModifier, Ingredient, ItemCount};
-pub use balance::{Balance, ComfortBalance, ConditionBalance, GrowthBalance};
+pub use balance::{Balance, ComfortBalance, ConditionBalance, DietBalance, GrowthBalance};
 pub use climate::{ClimateNormals, MonthClimate};
 pub use content::{Content, ContentError};
+pub use finance::{FinanceDef, FinanceState, LoanStage};
 pub use item::{ITEM_SLOTS, Inventory, ItemDef, ItemInstance, ItemSlot, Items, StarterItem};
-pub use player::{Player, VitalKind, VitalLevel, Vitals};
+pub use player::{Player, PlayerGender, VitalKind, VitalLevel, Vitals};
 pub use rng::RngState;
 pub use save::{SAVE_FORMAT, SAVE_VERSION, SaveError, SaveFile, SaveState, SaveSummary};
 pub use session::{
-    ActionView, ChangeTone, ChangeView, DEFAULT_SEED, ExitView, GameSession, GameStatus, GameView,
-    ItemView, SessionError, SleepOptionView, SlotView, StorageView, StoredItemView, VitalView,
+    ActionView, BranchView, ChangeTone, ChangeView, DEFAULT_SEED, ExitView, FinanceView,
+    GameSession, GameStatus, GameView, ItemView, SessionError, SleepOptionView, SlotView,
+    StorageView, StoredItemView, VitalView,
 };
 pub use solar::{SolarTerm, SolarTerms};
-pub use time::{GameDateTime, Season};
+pub use time::{Date, GameDateTime, Season};
 pub use weather::{Weather, WeatherKind};
 pub use world::{MapPosition, StorageDef, World};

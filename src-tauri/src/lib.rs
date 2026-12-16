@@ -262,9 +262,17 @@ fn load_save(state: tauri::State<'_, AppState>, slot: SaveSlot) -> Result<Comman
 
 /// 새 게임을 시작하고 자동 저장한다.
 #[tauri::command]
-fn new_game(state: tauri::State<'_, AppState>, seed: Option<u64>) -> Result<CommandResult, String> {
+fn new_game(
+    state: tauri::State<'_, AppState>,
+    seed: Option<u64>,
+    gender: Option<nagari_core::PlayerGender>,
+) -> Result<CommandResult, String> {
     let mut session = state.session.lock().map_err(|error| error.to_string())?;
-    *session = GameSession::new(state.content.clone(), seed.unwrap_or_else(fresh_seed));
+    *session = GameSession::with_gender(
+        state.content.clone(),
+        seed.unwrap_or_else(fresh_seed),
+        gender.unwrap_or_default(),
+    );
     let view = session.view();
     let autosave_error = try_autosave(&state.save_dir, &session);
     Ok(CommandResult {
@@ -341,6 +349,48 @@ fn withdraw_cash(state: tauri::State<'_, AppState>, amount: i64) -> Result<Comma
     let mut session = state.session.lock().map_err(|error| error.to_string())?;
     let view = session
         .withdraw_cash(amount)
+        .map_err(|error| error.to_string())?;
+    let autosave_error = try_autosave(&state.save_dir, &session);
+    Ok(CommandResult {
+        view,
+        autosave_error,
+    })
+}
+
+/// 들고 있는 현금을 통장에 넣는다.
+#[tauri::command]
+fn bank_deposit(state: tauri::State<'_, AppState>, amount: i64) -> Result<CommandResult, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    let view = session
+        .bank_deposit(amount)
+        .map_err(|error| error.to_string())?;
+    let autosave_error = try_autosave(&state.save_dir, &session);
+    Ok(CommandResult {
+        view,
+        autosave_error,
+    })
+}
+
+/// 통장에서 현금을 찾는다.
+#[tauri::command]
+fn bank_withdraw(state: tauri::State<'_, AppState>, amount: i64) -> Result<CommandResult, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    let view = session
+        .bank_withdraw(amount)
+        .map_err(|error| error.to_string())?;
+    let autosave_error = try_autosave(&state.save_dir, &session);
+    Ok(CommandResult {
+        view,
+        autosave_error,
+    })
+}
+
+/// 들고 있는 현금으로 빚을 갚는다.
+#[tauri::command]
+fn bank_repay(state: tauri::State<'_, AppState>, amount: i64) -> Result<CommandResult, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    let view = session
+        .bank_repay(amount)
         .map_err(|error| error.to_string())?;
     let autosave_error = try_autosave(&state.save_dir, &session);
     Ok(CommandResult {
@@ -491,7 +541,10 @@ pub fn run() {
             store_item,
             take_item,
             stash_cash,
-            withdraw_cash
+            withdraw_cash,
+            bank_deposit,
+            bank_withdraw,
+            bank_repay
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

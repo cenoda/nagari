@@ -12,6 +12,18 @@ import type {
 } from "../types.ts";
 import { element, moneyFormatter, objectParticle, requireElement } from "./dom.ts";
 
+function createItemIcon(itemId: string): HTMLImageElement {
+  const img = element("img", "pixel-icon item-icon");
+  img.src = `/art/items/${itemId}.png`;
+  img.width = 16;
+  img.height = 16;
+  img.alt = "";
+  img.addEventListener("error", () => {
+    img.hidden = true;
+  });
+  return img;
+}
+
 function itemNotes(
   warmth: number,
   durability: number | null,
@@ -93,6 +105,7 @@ export function createInventoryController(deps: InventoryControllerDeps): Invent
     const row = element("li", "carried-line");
     const text = element("span", "carried-text");
     text.append(
+      createItemIcon(item.itemId),
       element("span", "carried-name", item.count > 1 ? `${item.name} ×${item.count}` : item.name),
     );
     const notes = itemNotes(item.warmth, item.durability, item.maxDurability);
@@ -125,6 +138,7 @@ export function createInventoryController(deps: InventoryControllerDeps): Invent
     const row = element("li", "carried-line");
     const text = element("span", "carried-text");
     text.append(
+      createItemIcon(item.itemId),
       element("span", "carried-name", item.count > 1 ? `${item.name} ×${item.count}` : item.name),
     );
     const notes = itemNotes(0, item.durability, item.maxDurability);
@@ -171,10 +185,12 @@ export function createInventoryController(deps: InventoryControllerDeps): Invent
         const empty = slot.uid === null;
         const row = element("li", empty ? "equipment-line is-empty" : "equipment-line");
         row.dataset["slot"] = slot.slot;
-        row.append(
-          element("span", "equipment-slot", slot.slotLabel),
-          element("span", "equipment-name", slot.name),
-        );
+        const nameWrap = element("span", "equipment-value");
+        if (slot.itemId !== null) {
+          nameWrap.append(createItemIcon(slot.itemId));
+        }
+        nameWrap.append(element("span", "equipment-name", slot.name));
+        row.append(element("span", "equipment-slot", slot.slotLabel), nameWrap);
         const notes = itemNotes(slot.warmth, slot.durability, slot.maxDurability);
         if (!empty && notes.length > 0) {
           row.title = notes;

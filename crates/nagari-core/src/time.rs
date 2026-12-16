@@ -96,6 +96,88 @@ impl Weekday {
     }
 }
 
+/// 시각이 없는 날짜.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Date {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+}
+
+impl Date {
+    /// 달력에 있는 날짜인지.
+    #[must_use]
+    pub const fn is_valid(&self) -> bool {
+        self.day >= 1 && self.day <= days_in_month(self.year, self.month)
+    }
+
+    /// 며칠 뒤 날짜.
+    #[must_use]
+    pub fn add_days(self, days: u32) -> Self {
+        let mut date = self;
+        date.day += days;
+        while date.day > days_in_month(date.year, date.month) {
+            date.day -= days_in_month(date.year, date.month);
+            date.month += 1;
+            if date.month > 12 {
+                date.month = 1;
+                date.year += 1;
+            }
+        }
+        date
+    }
+
+    /// 몇 달 뒤 같은 날. 그 달에 없는 날이면 말일로 당긴다.
+    #[must_use]
+    pub fn add_months(self, months: u32) -> Self {
+        let index = self.month - 1 + months;
+        let year = self.year + (index / 12) as i32;
+        let month = index % 12 + 1;
+        Self {
+            year,
+            month,
+            day: self.day.min(days_in_month(year, month)),
+        }
+    }
+
+    /// 연도를 뺀 화면 표시용 문자열. 예: `4월 5일`
+    #[must_use]
+    pub fn short_label(&self) -> String {
+        format!("{}월 {}일", self.month, self.day)
+    }
+
+    /// 1970-01-01을 0으로 두고 센 일수.
+    pub(crate) fn days_since_epoch(&self) -> i64 {
+        // Howard Hinnant의 civil_from_days 역산.
+        let year = if self.month <= 2 {
+            self.year as i64 - 1
+        } else {
+            self.year as i64
+        };
+        let era = if year >= 0 { year } else { year - 399 } / 400;
+        let year_of_era = year - era * 400;
+        let month_prime = ((self.month as i64) + 9) % 12;
+        let day_of_year = (153 * month_prime + 2) / 5 + self.day as i64 - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        era * 146_097 + day_of_era - 719_468
+    }
+
+    /// 요일. 1970-01-01(목요일)을 기준으로 계산한다.
+    pub fn weekday(&self) -> Weekday {
+        const WEEKDAYS: [Weekday; 7] = [
+            Weekday::Monday,
+            Weekday::Tuesday,
+            Weekday::Wednesday,
+            Weekday::Thursday,
+            Weekday::Friday,
+            Weekday::Saturday,
+            Weekday::Sunday,
+        ];
+        let index = (self.days_since_epoch() + 3).rem_euclid(7);
+        WEEKDAYS[index as usize]
+    }
+}
+
 /// 게임 내 날짜·시각. 최소 단위는 1분이다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct GameDateTime {
@@ -194,35 +276,23 @@ impl GameDateTime {
         self.hour * 60 + self.minute
     }
 
-    /// 1970-01-01을 0으로 두고 센 일수.
-    pub(crate) fn days_since_epoch(&self) -> i64 {
-        // Howard Hinnant의 civil_from_days 역산.
-        let year = if self.month <= 2 {
-            self.year as i64 - 1
-        } else {
-            self.year as i64
-        };
-        let era = if year >= 0 { year } else { year - 399 } / 400;
-        let year_of_era = year - era * 400;
-        let month_prime = ((self.month as i64) + 9) % 12;
-        let day_of_year = (153 * month_prime + 2) / 5 + self.day as i64 - 1;
-        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-        era * 146_097 + day_of_era - 719_468
+    /// 시각을 뺀 날짜.
+    pub const fn date(&self) -> Date {
+        Date {
+            year: self.year,
+            month: self.month,
+            day: self.day,
+        }
     }
 
-    /// 요일. 1970-01-01(목요일)을 기준으로 계산한다.
+    /// 1970-01-01을 0으로 두고 센 일수.
+    pub(crate) fn days_since_epoch(&self) -> i64 {
+        self.date().days_since_epoch()
+    }
+
+    /// 요일.
     pub fn weekday(&self) -> Weekday {
-        const WEEKDAYS: [Weekday; 7] = [
-            Weekday::Monday,
-            Weekday::Tuesday,
-            Weekday::Wednesday,
-            Weekday::Thursday,
-            Weekday::Friday,
-            Weekday::Saturday,
-            Weekday::Sunday,
-        ];
-        let index = (self.days_since_epoch() + 3).rem_euclid(7);
-        WEEKDAYS[index as usize]
+        self.date().weekday()
     }
 
     /// 화면 표시용 날짜 문자열. 예: `2007년 3월 1일 (목)`
@@ -316,6 +386,21 @@ mod tests {
             GameDateTime::new(2008, 2, 29, 12, 0).unwrap().weekday(),
             Weekday::Friday
         );
+    }
+
+    #[test]
+    fn dates_add_days_and_months_across_boundaries() {
+        let date = |year, month, day| Date { year, month, day };
+        assert_eq!(date(2007, 12, 31).add_days(1), date(2008, 1, 1));
+        assert_eq!(date(2008, 2, 28).add_days(1), date(2008, 2, 29));
+        assert_eq!(date(2007, 3, 1).add_days(400), date(2008, 4, 4));
+        assert_eq!(date(2007, 11, 30).add_months(3), date(2008, 2, 29));
+        assert_eq!(date(2007, 12, 5).add_months(1), date(2008, 1, 5));
+        assert!(date(2007, 12, 31) < date(2008, 1, 1));
+        assert!(!date(2007, 2, 29).is_valid());
+        assert!(!date(2007, 13, 1).is_valid());
+        assert_eq!(date(2007, 5, 5).weekday(), Weekday::Saturday);
+        assert_eq!(date(2007, 4, 5).short_label(), "4월 5일");
     }
 
     #[test]

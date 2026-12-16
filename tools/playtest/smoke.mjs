@@ -152,20 +152,48 @@ async function main() {
       "실제 Rust IPC 이후 시간·위치·기록 중 하나 이상이 바뀌어야 한다",
     );
 
-    // 5. 격리된 임시 저장 폴더에 자동 저장 파일이 기록되었는지 확인
+    // 5. 수협 요약과 창구 표시 검증. 첫날(3월 1일)은 쉬는 날이라 창구가 닫혀 있다.
+    const summaryRows = await session.page.locator("#finance-summary li").count();
+    assert.ok(summaryRows >= 2, "통장과 다음 상환이 왼쪽 열에 보여야 한다");
+    assert.equal(
+      await session.page.locator("#bank").isVisible(),
+      false,
+      "창구가 없는 장소에서는 창구를 보이지 않아야 한다",
+    );
+    const route = ["마을회관", "우체국", "여객선 부두", "어선 선착장", "수협 위판장"];
+    if (afterAction.location !== "주인공 집" && afterAction.location !== "마을회관") {
+      route.unshift("주인공 집");
+    }
+    for (const place of route) {
+      if ((await session.snapshot()).location !== place) {
+        await session.clickChoice(place);
+      }
+    }
+    await session.page.locator("#bank").waitFor({ state: "visible" });
+    const closedText = (await session.page.locator("#bank-closed").textContent()) ?? "";
+    assert.match(closedText, /쉬는 날/, "쉬는 날 안내가 보여야 한다");
+    await session.page.locator("#bank-amount").fill("1000");
+    for (const id of ["deposit", "withdraw", "repay"]) {
+      assert.ok(
+        await session.page.locator(`#bank-${id}-button`).isDisabled(),
+        `닫힌 창구에서는 ${id} 버튼이 잠겨야 한다`,
+      );
+    }
+
+    // 6. 격리된 임시 저장 폴더에 자동 저장 파일이 기록되었는지 확인
     if (session.saveDir) {
       const autosavePath = path.join(session.saveDir, "autosave.json");
       const stat = await fs.stat(autosavePath);
       assert.ok(stat.isFile() && stat.size > 0, "임시 저장 폴더에 autosave.json이 생성되어야 한다");
     }
 
-    // 6. 옵션 지정 시에만 스크린샷 저장
+    // 7. 옵션 지정 시에만 스크린샷 저장
     if (options.screenshot) {
       const savedPath = await session.screenshot(options.screenshot);
       console.log(`스크린샷 저장: ${savedPath}`);
     }
 
-    // 7. 콘솔·페이지 미처리 오류 없음 확인
+    // 8. 콘솔·페이지 미처리 오류 없음 확인
     assert.deepEqual(session.errors, [], `런타임 오류가 발생했다:\n${session.errors.join("\n")}`);
 
     console.log("스모크 플레이테스트 통과!");

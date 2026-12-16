@@ -49,6 +49,7 @@ cargo run -p nagari-cli -- --load path/to/autosave.json
 - `equip <uid>` / `unequip <slot>` — 의복·장비 착용/해제 (`hat`, `coat`, `top`, `bottom`, `underwear`, `socks`, `shoes`, `tool`, `bag`)
 - `store <uid>` / `take <uid>` — 집 보관함 넣기/꺼내기
 - `stash <amount>` / `withdraw <amount>` — 집 보관함 현금 넣기/꺼내기
+- `bank-deposit <amount>` / `bank-withdraw <amount>` / `repay <amount>` — 수협 창구에서 통장 넣기/찾기, 빚 갚기
 - `leave_hospital` / `discharge` — 퇴원하기
 - `new [seed]` — 새 게임 시작
 - `save <path>` / `load <path>` — 세이브 파일 저장/불러오기
@@ -75,7 +76,7 @@ pnpm playtest:smoke -- --skip-build --seed 42
 pnpm playtest:smoke -- --skip-build --screenshot path/to/shot.png
 ```
 
-검증 항목: 초기 DOM·IPC 렌더, 전체 지도 열기/닫기, 저장 화면 열기/닫기(4슬롯), 숫자 키 단축키(`1~9`) 행동 실행 후 시각·장소·로그 갱신, 임시 폴더 `autosave.json` 생성, 런타임 콘솔/페이지 오류 0건.
+검증 항목: 초기 DOM·IPC 렌더, 전체 지도 열기/닫기, 저장 화면 열기/닫기(4슬롯), 숫자 키 단축키(`1~9`) 행동 실행 후 시각·장소·로그 갱신, 임시 폴더 수협 요약과 쉬는 날 창구 잠금, `autosave.json` 생성, 런타임 콘솔/페이지 오류 0건.
 
 ### 에이전트 단계 실행 러너 (`playtest:run`)
 

@@ -1,0 +1,33 @@
+{
+  "principal_krw": 12000000,
+  "installment_krw": 250000,
+  "due_day": 5,
+  "first_due_min_days": 28,
+  "annual_rate_bp": 750,
+  "late_surcharge_bp": 700,
+  "window_opens_minute": 570,
+  "window_closes_minute": 990,
+  "window_minutes": 10,
+  "reminder_days": 3,
+  "dunning_days": 7,
+  "acceleration_notice_days": 14,
+  "sale_notice_days": 30,
+  "boat_sale_krw": 4500000,
+  "credit_months": 3,
+  "credit_min_krw": 500000,
+  "stress": {
+    "overdue": 3,
+    "dunned": 5,
+    "final_notice": 10,
+    "accelerated": 10,
+    "boat_sold": 15,
+    "paid_off": -30
+  },
+  "fixed_holidays": ["01-01", "03-01", "05-01", "05-05", "06-06", "08-15", "10-03", "12-25"],
+  "opening_lines": [
+    "뭍 생활을 정리하고 섬에 들어왔다. 계획은 단순했다. 배를 산다. 고기를 잡는다. 떼돈을 번다.",
+    "전 재산에 수협 대출 {principal} 원을 얹어 중고 어선을 샀다. 시동을 걸자 배는 기침을 한 번 하고 조용해졌다.",
+    "배는 선착장에 묶여 있다. 이자는 묶여 있지 않다.",
+    "매달 {due_day}일, 통장에서 {installment} 원이 빠져나간다. 첫 상환일은 {first_due}이다."
+  ]
+}

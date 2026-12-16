@@ -23,5 +23,11 @@
     "muscle_levels_per_step": 5,
     "skill_base_xp": 3,
     "skill_levels_per_step": 5
+  },
+  "diet": {
+    "satiety_drop_percent": 25,
+    "min_satiety_percent": 25,
+    "stress_per_repeat": 3,
+    "max_stress_penalty": 9
   }
 }

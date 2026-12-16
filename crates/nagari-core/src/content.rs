@@ -10,6 +10,7 @@ use serde::Deserialize;
 use crate::action::{ActionDef, ModifierSource};
 use crate::balance::Balance;
 use crate::climate::{ClimateNormals, MonthClimate};
+use crate::finance::FinanceDef;
 use crate::item::{ItemDef, Items, StarterItem};
 use crate::solar::{SolarTerm, SolarTerms};
 use crate::world::{LocationDef, World, ZoneDef};
@@ -74,6 +75,7 @@ pub struct Content {
     pub solar: SolarTerms,
     pub climate: ClimateNormals,
     pub balance: Balance,
+    pub finance: FinanceDef,
 }
 
 /// 콘텐츠 로딩 오류.
@@ -104,7 +106,7 @@ impl fmt::Display for ContentError {
 impl std::error::Error for ContentError {}
 
 impl Content {
-    /// `content/` 디렉터리에서 여섯 JSON 파일을 읽어 검증한다.
+    /// `content/` 디렉터리에서 JSON 파일들을 읽어 검증한다.
     pub fn load_dir(dir: &Path) -> Result<Self, ContentError> {
         let zones = read_file(dir, "zones.json")?;
         let locations = read_file(dir, "locations.json")?;
@@ -114,12 +116,14 @@ impl Content {
         let climate = read_file(dir, "climate.json")?;
         let balance_json = read_file(dir, "balance.json")?;
         let balance: Balance = parse("balance.json", &balance_json)?;
-        Self::from_json_with_balance(
-            &zones, &locations, &actions, &items, &solar, &climate, balance,
+        let finance_json = read_file(dir, "finance.json")?;
+        let finance: FinanceDef = parse("finance.json", &finance_json)?;
+        Self::from_json_with_rules(
+            &zones, &locations, &actions, &items, &solar, &climate, balance, finance,
         )
     }
 
-    /// JSON 문자열에서 콘텐츠를 만든다. 난이도 수치는 기본값을 쓴다.
+    /// JSON 문자열에서 콘텐츠를 만든다. 난이도와 금융 수치는 기본값을 쓴다.
     pub fn from_json(
         zones_json: &str,
         locations_json: &str,
@@ -128,7 +132,7 @@ impl Content {
         solar_json: &str,
         climate_json: &str,
     ) -> Result<Self, ContentError> {
-        Self::from_json_with_balance(
+        Self::from_json_with_rules(
             zones_json,
             locations_json,
             actions_json,
@@ -136,12 +140,13 @@ impl Content {
             solar_json,
             climate_json,
             Balance::default(),
+            FinanceDef::default(),
         )
     }
 
-    /// JSON 문자열과 난이도 수치에서 콘텐츠를 만든다.
+    /// JSON 문자열과 난이도·금융 수치에서 콘텐츠를 만든다.
     #[allow(clippy::too_many_arguments)]
-    pub fn from_json_with_balance(
+    pub fn from_json_with_rules(
         zones_json: &str,
         locations_json: &str,
         actions_json: &str,
@@ -149,6 +154,7 @@ impl Content {
         solar_json: &str,
         climate_json: &str,
         balance: Balance,
+        finance: FinanceDef,
     ) -> Result<Self, ContentError> {
         let zones: ZonesFile = parse("zones.json", zones_json)?;
         let locations: LocationsFile = parse("locations.json", locations_json)?;
@@ -165,6 +171,7 @@ impl Content {
         )
         .map_err(ContentError::Validation)?;
         balance.validate().map_err(ContentError::Validation)?;
+        finance.validate().map_err(ContentError::Validation)?;
 
         let world = World::new(
             zones.zones,
@@ -347,6 +354,7 @@ impl Content {
             solar,
             climate,
             balance,
+            finance,
         })
     }
 
@@ -932,17 +940,18 @@ mod tests {
                 temperature_tick_minutes: 0,
                 ..Balance::default().condition
             },
-            growth: Balance::default().growth,
+            ..Balance::default()
         };
         assert!(matches!(
-            Content::from_json_with_balance(
+            Content::from_json_with_rules(
                 ZONES,
                 LOCATIONS,
                 ACTIONS,
                 ITEMS,
                 &solar(),
                 &climate(),
-                bad
+                bad,
+                FinanceDef::default(),
             ),
             Err(ContentError::Validation(_))
         ));

@@ -87,7 +87,19 @@ body {
   white-space: nowrap;
 }
 
+.pixel-icon {
+  flex: none;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  image-rendering: pixelated;
+  vertical-align: middle;
+}
+
 .weather {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   font-weight: 600;
 }
 
@@ -123,21 +135,25 @@ body {
   overflow-y: auto;
 }
 
-/* 캐릭터 도트 자리: 실제 도트가 생기면 이 칸에 넣는다. */
+/* 캐릭터 도트 자리 */
 .portrait {
   margin: 0 0 1.5rem;
 }
 
 .portrait-canvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 8rem;
-  aspect-ratio: 1;
-  background-color: var(--hover);
-  background-image:
-    linear-gradient(var(--track) 1px, transparent 1px),
-    linear-gradient(90deg, var(--track) 1px, transparent 1px);
-  background-size: 12.5% 12.5%;
-  border: 2px solid var(--ink);
-  image-rendering: pixelated;
+  aspect-ratio: 1 / 2;
+  margin: 0 auto;
+}
+
+.portrait-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .portrait-caption {
@@ -284,6 +300,67 @@ body {
   background-color: var(--danger);
 }
 
+/* 수협 통장과 대출 */
+
+.finance-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.finance-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.16rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.finance-line:last-child {
+  border-bottom: none;
+}
+
+.finance-label {
+  flex-shrink: 0;
+  color: var(--ink-faint);
+}
+
+.finance-value {
+  text-align: right;
+  word-break: keep-all;
+  font-variant-numeric: tabular-nums;
+}
+
+.finance-deadline {
+  padding: 0.16rem 0;
+}
+
+.finance-list .level-caution,
+.finance-list .level-caution .finance-label {
+  color: var(--caution);
+}
+
+.finance-list .level-danger,
+.finance-list .level-danger .finance-label {
+  color: var(--danger);
+}
+
+#bank {
+  margin-top: 1.6rem;
+}
+
+.bank-details {
+  max-width: 24rem;
+}
+
+.bank-closed,
+.bank-note {
+  margin: 0.4rem 0;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
 .panel-heading {
   margin: 1.6rem 0 0.4rem;
   font-size: 0.85rem;
@@ -304,8 +381,9 @@ body {
 
 .equipment-line {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.5rem;
   padding: 0.16rem 0;
   border-bottom: 1px solid var(--rule);
 }
@@ -315,7 +393,16 @@ body {
 }
 
 .equipment-slot {
+  flex: none;
   color: var(--ink-faint);
+}
+
+.equipment-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3rem;
+  min-width: 0;
 }
 
 .equipment-name {
@@ -581,7 +668,7 @@ body {
 
 .carried-line {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.4rem 0.5rem;
@@ -595,8 +682,8 @@ body {
 
 .carried-text {
   display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
+  align-items: center;
+  gap: 0.45rem;
   min-width: 0;
 }
 
@@ -1065,6 +1152,21 @@ body {
 .save-confirm-actions {
   display: flex;
   gap: 0.4rem;
+}
+
+.gender-picker {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.gender-picker[hidden] {
+  display: none;
+}
+
+.gender-option.is-selected {
+  border-color: var(--ink);
+  background-color: var(--ink);
+  color: var(--paper);
 }
 
 /* 새 게임은 자동 저장을 대체하므로 위험 동작으로 강조한다. */

@@ -6,12 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::action;
 use crate::item::{ITEM_SLOTS, ItemSlot};
-use crate::player::{VITAL_KINDS, VitalKind, VitalLevel};
+use crate::player::{PlayerGender, VITAL_KINDS, VitalKind, VitalLevel};
 use crate::time::minute_label;
 use crate::weather::WeatherKind;
 use crate::world::MapPosition;
 
 use super::actions::sleep_options;
+use super::banking::FinanceView;
 use super::text::{format_signed, format_signed_krw, skill_label};
 use super::{ChangeTone, GameSession, GameStatus, LogEntry, LogKind, TurnSnapshot, VIEW_LOG_LIMIT};
 
@@ -158,6 +159,7 @@ impl GameSession {
             })
             .collect();
         let storage = self.storage_view(can_act);
+        let finance = self.finance_view(can_act);
 
         let log_start = self.log.len().saturating_sub(VIEW_LOG_LIMIT);
         let (sunrise, sunset) = self.solar.sun_times(&self.clock);
@@ -194,6 +196,7 @@ impl GameSession {
             zones,
             location,
             player: PlayerView {
+                gender: self.player.gender,
                 money_krw: self.player.money_krw,
                 vitals: VITAL_KINDS
                     .iter()
@@ -220,6 +223,7 @@ impl GameSession {
             equipped,
             carried,
             storage,
+            finance,
             latest_events: self.latest_events.iter().map(LogEntry::to_view).collect(),
             latest_changes: self.latest_changes.clone(),
             log: self.log[log_start..]
@@ -235,6 +239,7 @@ impl GameSession {
             return SlotView {
                 slot,
                 slot_label: slot.label().to_string(),
+                item_id: None,
                 name: slot.empty_label(),
                 uid: None,
                 warmth: 0,
@@ -247,6 +252,7 @@ impl GameSession {
         SlotView {
             slot,
             slot_label: slot.label().to_string(),
+            item_id: Some(instance.item_id.clone()),
             name: def.map_or_else(
                 || instance.item_id.clone(),
                 |definition| definition.name.clone(),
@@ -368,6 +374,27 @@ impl GameSession {
                     ChangeTone::Negative
                 },
             });
+        }
+
+        for (label, delta, more_is_better) in [
+            ("통장", self.finance.account_krw - before.account_krw, true),
+            (
+                "남은 빚",
+                self.finance.payoff_krw() - before.debt_krw,
+                false,
+            ),
+        ] {
+            if delta != 0 {
+                changes.push(ChangeView {
+                    label: label.to_string(),
+                    value: format_signed_krw(delta),
+                    tone: if (delta > 0) == more_is_better {
+                        ChangeTone::Positive
+                    } else {
+                        ChangeTone::Negative
+                    },
+                });
+            }
         }
 
         push_stat_delta(
@@ -521,6 +548,8 @@ pub struct GameView {
     pub carried: Vec<ItemView>,
     /// 집 보관함. 보관 장소가 아니면 `null`이다.
     pub storage: Option<StorageView>,
+    /// 수협 통장과 배 대출.
+    pub finance: FinanceView,
     pub latest_events: Vec<LogView>,
     pub latest_changes: Vec<ChangeView>,
     pub log: Vec<LogView>,
@@ -571,6 +600,7 @@ pub struct LocationView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerView {
+    pub gender: PlayerGender,
     pub money_krw: i64,
     /// 주요 스탯. `VITAL_KINDS` 순서.
     pub vitals: Vec<VitalView>,
@@ -643,6 +673,8 @@ pub struct SlotView {
     pub slot: ItemSlot,
     /// 슬롯 이름. 예: `모자`
     pub slot_label: String,
+    /// 착용한 물건 id. 비어 있으면 `None`이다.
+    pub item_id: Option<String>,
     /// 착용한 물건 이름. 비어 있으면 코어가 정한 빈 칸 문구다.
     pub name: String,
     pub uid: Option<u64>,
