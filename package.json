@@ -9,13 +9,16 @@
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "playtest:smoke": "node tools/playtest/smoke.mjs",
+    "playtest:run": "node tools/playtest/run.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
+    "playwright-core": "^1.66.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"
   }

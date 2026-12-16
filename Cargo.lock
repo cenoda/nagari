@@ -1879,6 +1879,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nagari-cli"
+version = "0.1.0"
+dependencies = [
+ "nagari-core",
+ "serde_json",
+]
+
+[[package]]
 name = "nagari-core"
 version = "0.1.0"
 dependencies = [

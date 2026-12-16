@@ -88,11 +88,28 @@ fn now_ms() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
+/// `NAGARI_SEED` 환경변수 문자열이 유효한 `u64`이면 그 값을 쓰고, 아니면 기본 시드를 쓴다.
+fn resolve_seed(override_raw: Option<&str>, fallback: u64) -> u64 {
+    override_raw
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .unwrap_or(fallback)
+}
+
+/// `NAGARI_SAVE_DIR` 환경변수 문자열이 비어 있지 않으면 그 경로를 쓰고, 아니면 기본 경로를 쓴다.
+fn resolve_save_dir(override_raw: Option<&str>, default_dir: PathBuf) -> PathBuf {
+    match override_raw.map(str::trim).filter(|raw| !raw.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => default_dir,
+    }
+}
+
 /// 새 게임 시드를 만든다.
 fn fresh_seed() -> u64 {
-    SystemTime::now()
+    let fallback = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(DEFAULT_SEED, |elapsed| elapsed.as_millis() as u64)
+        .map_or(DEFAULT_SEED, |elapsed| elapsed.as_millis() as u64);
+    let override_raw = std::env::var("NAGARI_SEED").ok();
+    resolve_seed(override_raw.as_deref(), fallback)
 }
 
 /// 같은 디렉터리에 임시 파일을 쓴 뒤 이름을 바꿔 반쯤 쓰인 세이브가 남지 않게 한다.
@@ -444,11 +461,13 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let content = load_content(app.handle())?;
-            let save_dir = app
+            let default_save_dir = app
                 .path()
                 .app_data_dir()
                 .map_err(|error| error.to_string())?
                 .join("saves");
+            let override_save_dir = std::env::var("NAGARI_SAVE_DIR").ok();
+            let save_dir = resolve_save_dir(override_save_dir.as_deref(), default_save_dir);
             let session = restore_latest_or_new(&content, &save_dir);
             app.manage(AppState {
                 content,
@@ -597,5 +616,32 @@ mod tests {
         assert!(!dir.join("slot1.json.tmp").exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_seed_uses_valid_override_and_falls_back_otherwise() {
+        assert_eq!(resolve_seed(Some("42"), 999), 42);
+        assert_eq!(resolve_seed(Some(" 12345 "), 999), 12345);
+        assert_eq!(resolve_seed(Some("0"), 999), 0);
+        assert_eq!(resolve_seed(Some(""), 999), 999);
+        assert_eq!(resolve_seed(Some("not-a-number"), 999), 999);
+        assert_eq!(resolve_seed(Some("-5"), 999), 999);
+        assert_eq!(resolve_seed(None, 999), 999);
+    }
+
+    #[test]
+    fn resolve_save_dir_uses_non_empty_override_and_falls_back_otherwise() {
+        let default = PathBuf::from("default/saves");
+        assert_eq!(
+            resolve_save_dir(Some("custom/saves"), default.clone()),
+            PathBuf::from("custom/saves")
+        );
+        assert_eq!(
+            resolve_save_dir(Some("  trimmed/saves  "), default.clone()),
+            PathBuf::from("trimmed/saves")
+        );
+        assert_eq!(resolve_save_dir(Some(""), default.clone()), default);
+        assert_eq!(resolve_save_dir(Some("   "), default.clone()), default);
+        assert_eq!(resolve_save_dir(None, default.clone()), default);
     }
 }

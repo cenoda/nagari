@@ -23,6 +23,7 @@
 | 패키지 매니저 | pnpm |
 | 직렬화 | serde, serde_json |
 | 난수 | rand |
+| 플레이테스트 (dev) | playwright-core (WebView2 CDP 연결) |
 
 - 위 목록 외의 의존성(프레임워크, UI 라이브러리, 상태 관리 라이브러리, CSS 프레임워크 등)은 합의 없이 추가하지 않는다.
 - 의존성은 실제로 사용하는 코드가 생길 때 추가한다. serde, serde_json, rand도 마찬가지로 필요한 크레이트에 그 시점에 추가한다.
@@ -33,12 +34,15 @@
 ```
 Cargo.toml            Cargo 워크스페이스 루트
 crates/nagari-core/   게임 코어 라이브러리
+crates/nagari-cli/    코어 직접 실행 CLI 플레이테스트 러너
 src-tauri/            Tauri 셸 (바이너리)
 src/                  프런트엔드 (TypeScript, CSS)
 content/              게임 콘텐츠 JSON
+tools/playtest/       Playwright WebView2 CDP 플레이테스트 도구
 index.html            프런트엔드 진입점
 design.md             설계 문서 및 phase 현황 요약 (한국어)
 todo.md               의사결정자 확인·판단 필요 항목 (한국어)
+PLAYTEST.md           에이전트·개발자 플레이테스트 도구 안내 (한국어)
 phase/                단계별 에이전트 작업 문서 (phase-1/ 등, 영어)
 ```
 
@@ -98,6 +102,8 @@ phase/                단계별 에이전트 작업 문서 (phase-1/ 등, 영어
 pnpm install          # 의존성 설치
 pnpm tauri dev        # 개발 실행
 pnpm tauri build      # 배포 빌드
+pnpm playtest:smoke   # Playwright(WebView2 CDP) 스모크 플레이테스트
+cargo run -p nagari-cli -- --seed 42  # CLI 플레이테스트 러너
 cargo check --workspace
 cargo clippy --workspace
 cargo fmt --all

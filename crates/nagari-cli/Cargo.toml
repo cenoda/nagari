@@ -1,0 +1,11 @@
+[package]
+name = "nagari-cli"
+description = "NAGARI CLI playtest runner for driving nagari-core directly from the terminal."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nagari-core = { path = "../nagari-core" }
+serde_json = "1.0.157"
