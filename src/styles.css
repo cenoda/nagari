@@ -81,6 +81,12 @@ body {
   color: var(--ink-soft);
 }
 
+.daylight {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .weather {
   font-weight: 600;
 }
@@ -438,7 +444,7 @@ body {
 
 .choice {
   display: grid;
-  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  grid-template-columns: 1.5rem minmax(9rem, 1fr) minmax(0, auto);
   align-items: baseline;
   gap: 0.75rem;
   width: 100%;
@@ -480,12 +486,71 @@ body {
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
   color: var(--ink-soft);
-  white-space: nowrap;
+  text-align: right;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .choice-warning {
-  margin-left: 0.5rem;
+  display: inline-block;
+  margin-inline-start: 0.5rem;
   color: var(--danger);
+}
+
+/* 잠들기 시간 선택 오버레이 */
+.sleep-container {
+  background-color: var(--paper);
+  border: 2px solid var(--ink);
+  width: 24rem;
+  max-width: 96vw;
+  display: flex;
+  flex-direction: column;
+}
+
+.sleep-body {
+  padding: 0.9rem;
+}
+
+.sleep-prompt {
+  margin: 0 0 0.75rem;
+  font-size: 0.95rem;
+  color: var(--ink);
+}
+
+.sleep-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.sleep-button {
+  padding: 0.45rem 0.5rem;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--rule);
+  cursor: pointer;
+}
+
+.sleep-button:hover:enabled,
+.sleep-button:focus-visible {
+  background-color: var(--hover);
+  outline: none;
+}
+
+.sleep-button:disabled {
+  cursor: default;
+  color: var(--ink-faint);
+}
+
+#app.is-busy .sleep-button:disabled {
+  cursor: progress;
+}
+
+.sleep-hint {
+  font-size: 0.85rem;
+  color: var(--ink-soft);
 }
 
 .empty-note {

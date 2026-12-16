@@ -28,6 +28,9 @@ pub struct LocationDef {
     pub map: MapPosition,
     /// 실내인지. 체온이 쾌적 목표로 돌아가는 기준이다.
     pub sheltered: bool,
+    /// 잘 곳으로 지정된 장소인지. 없으면 false다.
+    #[serde(default)]
+    pub sleep_spot: bool,
     /// 집 보관함. 보관함이 있는 장소는 전체에서 하나뿐이다.
     #[serde(default)]
     pub storage: Option<StorageDef>,
@@ -298,6 +301,7 @@ mod tests {
             description: String::new(),
             map: MapPosition { x: 0, y: 0 },
             sheltered: false,
+            sleep_spot: false,
             storage: None,
             connections,
         }

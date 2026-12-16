@@ -195,7 +195,7 @@ impl GameDateTime {
     }
 
     /// 1970-01-01을 0으로 두고 센 일수.
-    fn days_since_epoch(&self) -> i64 {
+    pub(crate) fn days_since_epoch(&self) -> i64 {
         // Howard Hinnant의 civil_from_days 역산.
         let year = if self.month <= 2 {
             self.year as i64 - 1
@@ -240,6 +240,23 @@ impl GameDateTime {
     pub fn time_label(&self) -> String {
         format!("{:02}:{:02}", self.hour, self.minute)
     }
+
+    /// 하루 전 날짜의 연·월·일. 시각은 보지 않는다.
+    pub(crate) fn previous_date(&self) -> (i32, u32, u32) {
+        if self.day > 1 {
+            return (self.year, self.month, self.day - 1);
+        }
+        if self.month > 1 {
+            let month = self.month - 1;
+            return (self.year, month, days_in_month(self.year, month));
+        }
+        (self.year - 1, 12, 31)
+    }
+}
+
+/// 자정 기준 분(0~1439)을 `HH:MM` 문자열로 바꾼다.
+pub(crate) fn minute_label(minute_of_day: u32) -> String {
+    format!("{:02}:{:02}", minute_of_day / 60, minute_of_day % 60)
 }
 
 #[cfg(test)]

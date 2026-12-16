@@ -254,8 +254,23 @@ pub fn modified_minutes(
 
 /// 성공 확률(%)을 계산하고 0~100으로 자른다.
 pub fn success_chance(def: &ActionDef, player: &Player) -> i32 {
-    let raw = def
-        .chance_modifiers
+    raw_chance(def, player).clamp(0, 100)
+}
+
+/// 생체리듬·피로 같은 몸 상태 보정을 더한 성공 확률(%).
+///
+/// 기본 확률이 0과 100 사이일 때만 `extra`를 더하고, 확정 행동(0·100)은
+/// 기존 규칙 그대로 둔다. 목록 미리보기와 실제 판정이 함께 쓴다.
+pub fn success_chance_adjusted(def: &ActionDef, player: &Player, extra: i32) -> i32 {
+    if def.base_success_chance <= 0 || def.base_success_chance >= 100 {
+        return success_chance(def, player);
+    }
+    (raw_chance(def, player) + extra).clamp(0, 100)
+}
+
+/// 기본 확률에 데이터 보정을 더한 값. 자르지 않는다.
+fn raw_chance(def: &ActionDef, player: &Player) -> i32 {
+    def.chance_modifiers
         .iter()
         .fold(
             def.base_success_chance,
@@ -263,8 +278,7 @@ pub fn success_chance(def: &ActionDef, player: &Player) -> i32 {
                 Some(source) => chance + source.bonus(player, modifier.per_point),
                 None => chance,
             },
-        );
-    raw.clamp(0, 100)
+        )
 }
 
 #[cfg(test)]
@@ -462,6 +476,19 @@ mod tests {
         // 어업 16 이상이면 학공치 무게가 0으로 잘린다.
         player.skills.insert("fishing".to_string(), 16);
         assert_eq!(def.catch_weights(&player)[0], 0);
+    }
+
+    #[test]
+    fn condition_bonus_applies_only_between_zero_and_hundred() {
+        let player = Player::starter();
+        let open = action(50, Vec::new());
+        assert_eq!(success_chance_adjusted(&open, &player, -5), 45);
+        assert_eq!(success_chance_adjusted(&open, &player, 30), 80);
+
+        let certain = action(100, Vec::new());
+        assert_eq!(success_chance_adjusted(&certain, &player, -25), 100);
+        let hopeless = action(0, Vec::new());
+        assert_eq!(success_chance_adjusted(&hopeless, &player, 25), 0);
     }
 
     #[test]

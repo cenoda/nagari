@@ -1,0 +1,28 @@
+{
+  "terms": [
+    { "name": "소한", "month": 1, "day": 6, "sunrise_minute": 455, "sunset_minute": 1035 },
+    { "name": "대한", "month": 1, "day": 20, "sunrise_minute": 450, "sunset_minute": 1050 },
+    { "name": "입춘", "month": 2, "day": 4, "sunrise_minute": 440, "sunset_minute": 1065 },
+    { "name": "우수", "month": 2, "day": 19, "sunrise_minute": 420, "sunset_minute": 1080 },
+    { "name": "경칩", "month": 3, "day": 6, "sunrise_minute": 400, "sunset_minute": 1095 },
+    { "name": "춘분", "month": 3, "day": 21, "sunrise_minute": 380, "sunset_minute": 1110 },
+    { "name": "청명", "month": 4, "day": 5, "sunrise_minute": 360, "sunset_minute": 1125 },
+    { "name": "곡우", "month": 4, "day": 20, "sunrise_minute": 340, "sunset_minute": 1135 },
+    { "name": "입하", "month": 5, "day": 6, "sunrise_minute": 320, "sunset_minute": 1150 },
+    { "name": "소만", "month": 5, "day": 21, "sunrise_minute": 305, "sunset_minute": 1160 },
+    { "name": "망종", "month": 6, "day": 6, "sunrise_minute": 300, "sunset_minute": 1170 },
+    { "name": "하지", "month": 6, "day": 21, "sunrise_minute": 300, "sunset_minute": 1180 },
+    { "name": "소서", "month": 7, "day": 7, "sunrise_minute": 305, "sunset_minute": 1180 },
+    { "name": "대서", "month": 7, "day": 23, "sunrise_minute": 315, "sunset_minute": 1170 },
+    { "name": "입추", "month": 8, "day": 8, "sunrise_minute": 330, "sunset_minute": 1155 },
+    { "name": "처서", "month": 8, "day": 23, "sunrise_minute": 345, "sunset_minute": 1135 },
+    { "name": "백로", "month": 9, "day": 8, "sunrise_minute": 355, "sunset_minute": 1115 },
+    { "name": "추분", "month": 9, "day": 23, "sunrise_minute": 370, "sunset_minute": 1090 },
+    { "name": "한로", "month": 10, "day": 8, "sunrise_minute": 380, "sunset_minute": 1070 },
+    { "name": "상강", "month": 10, "day": 23, "sunrise_minute": 395, "sunset_minute": 1050 },
+    { "name": "입동", "month": 11, "day": 7, "sunrise_minute": 410, "sunset_minute": 1035 },
+    { "name": "소설", "month": 11, "day": 22, "sunrise_minute": 425, "sunset_minute": 1025 },
+    { "name": "대설", "month": 12, "day": 7, "sunrise_minute": 440, "sunset_minute": 1020 },
+    { "name": "동지", "month": 12, "day": 22, "sunrise_minute": 450, "sunset_minute": 1025 }
+  ]
+}

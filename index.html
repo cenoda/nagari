@@ -14,6 +14,7 @@
           <span id="status-time" class="clock-time">—</span>
           <span id="status-date" class="clock-date">—</span>
         </div>
+        <span id="status-daylight" class="daylight">—</span>
         <span id="status-weather" class="weather">—</span>
         <span id="status-money" class="money">—</span>
       </header>
@@ -126,6 +127,23 @@
           <footer class="fullmap-footer">
             <button id="new-game-button" type="button" class="save-action-button save-new-game">새 게임</button>
             <button id="close-save-button" type="button" class="close-button" aria-label="저장 화면 닫기">닫기</button>
+          </footer>
+        </div>
+      </div>
+
+      <!-- 잠들기 시간 선택 오버레이 -->
+      <div id="sleep-overlay" class="fullmap-overlay" hidden>
+        <div class="sleep-container" role="dialog" aria-modal="true" aria-labelledby="sleep-title">
+          <header class="fullmap-header">
+            <h2 id="sleep-title" class="fullmap-title">잠들기</h2>
+          </header>
+          <div class="sleep-body">
+            <p class="sleep-prompt">몇 시간 잘까?</p>
+            <div id="sleep-options" class="sleep-grid"></div>
+          </div>
+          <footer class="fullmap-footer">
+            <span class="sleep-hint">잠드는 시간도 함께 흐른다.</span>
+            <button id="close-sleep-button" type="button" class="close-button" aria-label="잠들기 닫기">취소</button>
           </footer>
         </div>
       </div>

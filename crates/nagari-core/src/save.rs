@@ -10,7 +10,7 @@ use crate::content::Content;
 use crate::item::{ITEM_SLOTS, ItemInstance, ItemSlot};
 use crate::player::Player;
 use crate::rng::{CoreRng, RngState};
-use crate::session::{ChangeView, GameSession, GameStatus, LogEntry};
+use crate::session::{ChangeView, GameSession, GameStatus, LogEntry, RHYTHM_INITIAL, RHYTHM_MAX};
 use crate::time::{GameDateTime, TimeError};
 use crate::weather::Weather;
 
@@ -58,6 +58,20 @@ pub struct SaveState {
     /// 보관함에 둔 돈. 옛날 세이브에는 없어 0으로 둔다.
     #[serde(default)]
     pub(crate) stored_cash_krw: i64,
+    /// 숨은 생체리듬(1/100 단위). 옛날 세이브에는 없어 초기값으로 둔다.
+    #[serde(default = "default_rhythm_hundredths")]
+    pub(crate) rhythm_hundredths: i32,
+    /// 피로 단위의 100 미만 나머지. 옛날 세이브에는 없어 0으로 둔다.
+    #[serde(default)]
+    pub(crate) fatigue_remainder: u32,
+    /// 이번 밤에 집을 비운 분. 옛날 세이브에는 없어 0으로 둔다.
+    #[serde(default)]
+    pub(crate) night_away_minutes: u32,
+}
+
+/// 옛날 세이브에 없는 생체리듬 기본값.
+fn default_rhythm_hundredths() -> i32 {
+    RHYTHM_INITIAL
 }
 
 /// 세이브 파일 전체 구조.
@@ -107,6 +121,14 @@ pub enum SaveError {
     StoredUidOutOfRange(u64),
     /// 보관함에 둔 돈이 음수다.
     NegativeStoredCash(i64),
+    /// 피로가 0~100 범위를 벗어났다.
+    InvalidFatigue(i32),
+    /// 생체리듬이 0~10000 범위를 벗어났다.
+    InvalidRhythm(i32),
+    /// 피로 소수점 정보가 올바르지 않다.
+    InvalidFatigueRemainder(u32),
+    /// 밤 부재 시간이 올바르지 않다.
+    InvalidNightAbsence(u32),
 }
 
 impl fmt::Display for SaveError {
@@ -145,6 +167,18 @@ impl fmt::Display for SaveError {
             }
             SaveError::NegativeStoredCash(amount) => {
                 write!(f, "보관함에 둔 돈이 음수다: {amount}")
+            }
+            SaveError::InvalidFatigue(value) => {
+                write!(f, "세이브의 피로가 0~100 범위를 벗어났다: {value}")
+            }
+            SaveError::InvalidRhythm(value) => {
+                write!(f, "세이브의 생체리듬이 0~10000 범위를 벗어났다: {value}")
+            }
+            SaveError::InvalidFatigueRemainder(value) => {
+                write!(f, "세이브의 피로 소수점 정보가 올바르지 않다: {value}")
+            }
+            SaveError::InvalidNightAbsence(minutes) => {
+                write!(f, "세이브의 밤 부재 시간이 올바르지 않다: {minutes}분")
             }
         }
     }
@@ -218,6 +252,9 @@ impl GameSession {
                 walking_outdoors: self.walking_outdoors,
                 storage_items: self.storage_items.clone(),
                 stored_cash_krw: self.stored_cash_krw,
+                rhythm_hundredths: self.rhythm_hundredths,
+                fatigue_remainder: self.fatigue_remainder,
+                night_away_minutes: self.night_away_minutes,
             },
         }
     }
@@ -312,12 +349,37 @@ impl GameSession {
             }
         }
 
+        if !(0..=100).contains(&state.player.vitals.fatigue) {
+            return Err(SaveError::InvalidFatigue(state.player.vitals.fatigue));
+        }
+        if !(0..=RHYTHM_MAX).contains(&state.rhythm_hundredths) {
+            return Err(SaveError::InvalidRhythm(state.rhythm_hundredths));
+        }
+        if state.fatigue_remainder > 99
+            || (state.player.vitals.fatigue == 100 && state.fatigue_remainder != 0)
+        {
+            return Err(SaveError::InvalidFatigueRemainder(state.fatigue_remainder));
+        }
+        match content.solar.elapsed_night_minutes(&state.clock) {
+            None => {
+                if state.night_away_minutes != 0 {
+                    return Err(SaveError::InvalidNightAbsence(state.night_away_minutes));
+                }
+            }
+            Some(elapsed) => {
+                if state.night_away_minutes > elapsed {
+                    return Err(SaveError::InvalidNightAbsence(state.night_away_minutes));
+                }
+            }
+        }
+
         let rng = CoreRng::from_state(state.rng);
 
         Ok(Self {
             world: content.world,
             actions: content.actions,
             items: content.items,
+            solar: content.solar,
             player: state.player,
             clock: state.clock,
             turn: state.turn,
@@ -338,8 +400,12 @@ impl GameSession {
             underwear_tick: state.underwear_tick,
             underwear_uid: state.underwear_uid,
             walking_outdoors: state.walking_outdoors,
+            traveling: false,
             storage_items: state.storage_items,
             stored_cash_krw: state.stored_cash_krw,
+            rhythm_hundredths: state.rhythm_hundredths,
+            fatigue_remainder: state.fatigue_remainder,
+            night_away_minutes: state.night_away_minutes,
         })
     }
 }
@@ -832,5 +898,174 @@ mod tests {
         overfull.state.underwear_uid = maker.underwear_uid;
         let loaded = GameSession::from_save(content, overfull).unwrap();
         assert_eq!(loaded.storage_items.len(), 25);
+    }
+
+    #[test]
+    fn phase6_shaped_save_without_phase7_fields_loads_defaults() {
+        let content = load_content();
+        let session = GameSession::new(content.clone(), 611);
+        let mut json_value: serde_json::Value =
+            serde_json::from_str(&session.to_save(611).to_json().unwrap()).unwrap();
+        // Phase 6 모양처럼 새 필드를 지운다. 버전은 그대로 1이다.
+        let state = json_value["state"].as_object_mut().unwrap();
+        state.remove("rhythm_hundredths");
+        state.remove("fatigue_remainder");
+        state.remove("night_away_minutes");
+        json_value["state"]["player"]["vitals"]
+            .as_object_mut()
+            .unwrap()
+            .remove("fatigue");
+        let json = serde_json::to_string(&json_value).unwrap();
+        let parsed = SaveFile::from_json(&json).unwrap();
+        let loaded = GameSession::from_save(content, parsed).unwrap();
+        assert_eq!(loaded.player.vitals.fatigue, 0);
+        assert_eq!(loaded.rhythm_hundredths, 7500);
+        assert_eq!(loaded.fatigue_remainder, 0);
+        assert_eq!(loaded.night_away_minutes, 0);
+        assert_eq!(loaded.view(), session.view());
+    }
+
+    #[test]
+    fn save_rejects_bad_phase7_ranges() {
+        let content = load_content();
+        let session = GameSession::new(content.clone(), 612);
+        let valid = session.to_save(612);
+
+        for fatigue in [-1, 101] {
+            let mut bad = valid.clone();
+            bad.state.player.vitals.fatigue = fatigue;
+            assert!(matches!(
+                GameSession::from_save(content.clone(), bad),
+                Err(SaveError::InvalidFatigue(_))
+            ));
+        }
+        for rhythm in [-1, 10_001] {
+            let mut bad = valid.clone();
+            bad.state.rhythm_hundredths = rhythm;
+            assert!(matches!(
+                GameSession::from_save(content.clone(), bad),
+                Err(SaveError::InvalidRhythm(_))
+            ));
+        }
+        let mut bad_remainder = valid.clone();
+        bad_remainder.state.fatigue_remainder = 100;
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_remainder),
+            Err(SaveError::InvalidFatigueRemainder(_))
+        ));
+        let mut full_with_remainder = valid.clone();
+        full_with_remainder.state.player.vitals.fatigue = 100;
+        full_with_remainder.state.fatigue_remainder = 5;
+        assert!(matches!(
+            GameSession::from_save(content.clone(), full_with_remainder),
+            Err(SaveError::InvalidFatigueRemainder(_))
+        ));
+
+        // 낮 세이브에 부재 시간이 있으면 거부한다.
+        let mut day_absence = valid.clone();
+        day_absence.state.night_away_minutes = 5;
+        assert!(matches!(
+            GameSession::from_save(content.clone(), day_absence),
+            Err(SaveError::InvalidNightAbsence(5))
+        ));
+
+        // 밤에는 흐른 밤 시간을 넘기면 거부한다.
+        let mut night = GameSession::new(content.clone(), 613);
+        night.clock = GameDateTime::new(2007, 3, 1, 23, 0).unwrap();
+        night.location = "neighbor_house".to_string();
+        // 18:10 일몰부터 23:00까지 290분이 흘렀다.
+        let mut over = night.to_save(613);
+        over.state.night_away_minutes = 291;
+        assert!(matches!(
+            GameSession::from_save(content.clone(), over),
+            Err(SaveError::InvalidNightAbsence(291))
+        ));
+        let mut exact = night.to_save(614);
+        exact.state.night_away_minutes = 290;
+        assert!(GameSession::from_save(content, exact).is_ok());
+    }
+
+    #[test]
+    fn midnight_save_restores_exactly_and_continues_rng() {
+        let content = load_content();
+        let mut session = GameSession::new(content.clone(), 615);
+        session.clock = GameDateTime::new(2007, 3, 1, 23, 55).unwrap();
+        session.location = "neighbor_house".to_string();
+        session.travel("home").unwrap();
+        session.perform_sleep(60).unwrap();
+        assert!(session.night_away_minutes > 0);
+
+        let json = session.to_save(615).to_json().unwrap();
+        let mut loaded =
+            GameSession::from_save(content, SaveFile::from_json(&json).unwrap()).unwrap();
+        assert_eq!(loaded.view(), session.view());
+        assert_eq!(loaded.rhythm_hundredths, session.rhythm_hundredths);
+        assert_eq!(loaded.fatigue_remainder, session.fatigue_remainder);
+        assert_eq!(loaded.night_away_minutes, session.night_away_minutes);
+
+        // 복원 뒤 같은 명령을 내리면 주사위까지 똑같이 이어진다.
+        loaded.perform_sleep(240).unwrap();
+        session.perform_sleep(240).unwrap();
+        assert_eq!(loaded.view(), session.view());
+        assert_eq!(loaded.night_away_minutes, session.night_away_minutes);
+        assert_eq!(loaded.storage_items, session.storage_items);
+        assert_eq!(loaded.stored_cash_krw, session.stored_cash_krw);
+    }
+
+    #[test]
+    fn save_load_around_sunrise_keeps_one_settlement() {
+        let content = load_content();
+        // 일출 1분 전 저장: 불러와도 정산은 양쪽에서 한 번씩 똑같이 난다.
+        let mut before = GameSession::new(content.clone(), 616);
+        before.clock = GameDateTime::new(2007, 3, 2, 6, 44).unwrap();
+        before.night_away_minutes = 754;
+        for _ in 0..2 {
+            let uid = before.player.inventory.add_carried("wool_cap", 0);
+            before.player.inventory.remove_carried(uid);
+            before.storage_items.push(crate::item::ItemInstance {
+                uid,
+                item_id: "wool_cap".to_string(),
+                durability: 0,
+            });
+        }
+        before.stored_cash_krw = 10_000;
+        let json = before.to_save(616).to_json().unwrap();
+        let mut loaded =
+            GameSession::from_save(content.clone(), SaveFile::from_json(&json).unwrap()).unwrap();
+        // 불러오기 자체는 정산하지 않는다.
+        assert_eq!(loaded.storage_items, before.storage_items);
+        assert_eq!(loaded.stored_cash_krw, before.stored_cash_krw);
+        assert_eq!(loaded.night_away_minutes, 754);
+
+        loaded.perform_sleep(60).unwrap();
+        before.perform_sleep(60).unwrap();
+        assert_eq!(loaded.view(), before.view());
+        assert_eq!(loaded.storage_items, before.storage_items);
+        assert_eq!(loaded.stored_cash_krw, before.stored_cash_krw);
+        assert_eq!(loaded.night_away_minutes, 0);
+        assert_eq!(before.night_away_minutes, 0);
+
+        // 일출 직후 저장도 그대로 복원된다.
+        let json = before.to_save(617).to_json().unwrap();
+        let after = GameSession::from_save(content, SaveFile::from_json(&json).unwrap()).unwrap();
+        assert_eq!(after.view(), before.view());
+    }
+
+    #[test]
+    fn hidden_rhythm_stays_out_of_views_and_summaries() {
+        let content = load_content();
+        let mut session = GameSession::new(content, 617);
+        session.rhythm_hundredths = 1234;
+        session.perform_sleep(60).unwrap();
+        let view_json = serde_json::to_string(&session.view()).unwrap();
+        assert!(!view_json.contains("hythm"), "{view_json}");
+        let save = session.to_save(617);
+        let summary_json = serde_json::to_string(&save.summary).unwrap();
+        assert!(!summary_json.contains("hythm"), "{summary_json}");
+        // 간접 문구에 수치 보정이 적히지 않는다.
+        for entry in &session.latest_events {
+            assert!(!entry.text.contains("+3"), "{}", entry.text);
+            assert!(!entry.text.contains("-5"), "{}", entry.text);
+        }
     }
 }

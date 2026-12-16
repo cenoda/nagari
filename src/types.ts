@@ -4,7 +4,7 @@ export type WeatherKind = "clear" | "cloudy" | "rain" | "windy";
 export type LogKind = "system" | "travel" | "action" | "weather" | "danger";
 export type ChangeTone = "positive" | "negative" | "neutral";
 export type GameStatus = "alive" | "hospitalized" | "deceased";
-export type VitalKind = "health" | "hunger" | "temperature" | "stress" | "pain";
+export type VitalKind = "health" | "hunger" | "temperature" | "stress" | "pain" | "fatigue";
 export type VitalLevel = "fine" | "caution" | "danger";
 export type ItemSlot =
   | "hat"
@@ -90,6 +90,11 @@ export interface ActionView {
   successChance: number;
 }
 
+export interface SleepOptionView {
+  minutes: number;
+  label: string;
+}
+
 export interface SlotView {
   slot: ItemSlot;
   slotLabel: string;
@@ -150,6 +155,10 @@ export interface GameView {
   dateText: string;
   timeText: string;
   seasonLabel: string;
+  daylightLabel: string;
+  sunriseText: string;
+  sunsetText: string;
+  sleepOptions: SleepOptionView[];
   turn: number;
   status: GameStatus;
   statusLabel: string;

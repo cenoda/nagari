@@ -23,6 +23,9 @@ pub struct Vitals {
     pub temperature: i32,
     pub stress: i32,
     pub pain: i32,
+    /// 피로. 옛날 세이브에는 없어 0으로 둔다.
+    #[serde(default)]
+    pub fatigue: i32,
 }
 
 /// 주요 스탯 종류.
@@ -34,15 +37,17 @@ pub enum VitalKind {
     Temperature,
     Stress,
     Pain,
+    Fatigue,
 }
 
 /// 화면 표시 순서.
-pub const VITAL_KINDS: [VitalKind; 5] = [
+pub const VITAL_KINDS: [VitalKind; 6] = [
     VitalKind::Health,
     VitalKind::Hunger,
     VitalKind::Temperature,
     VitalKind::Stress,
     VitalKind::Pain,
+    VitalKind::Fatigue,
 ];
 
 /// 스탯 상태의 심각도.
@@ -66,6 +71,7 @@ impl VitalKind {
             VitalKind::Temperature => "체온",
             VitalKind::Stress => "스트레스",
             VitalKind::Pain => "고통",
+            VitalKind::Fatigue => "피로",
         }
     }
 
@@ -133,6 +139,17 @@ impl VitalKind {
                     ("없음", Fine)
                 }
             }
+            VitalKind::Fatigue => {
+                if v >= 90 {
+                    ("비몽사몽", Danger)
+                } else if v >= 70 {
+                    ("녹초", Danger)
+                } else if v >= 40 {
+                    ("피곤함", Caution)
+                } else {
+                    ("개운함", Fine)
+                }
+            }
         }
     }
 
@@ -144,6 +161,7 @@ impl VitalKind {
             "temperature" => Some(VitalKind::Temperature),
             "stress" => Some(VitalKind::Stress),
             "pain" => Some(VitalKind::Pain),
+            "fatigue" => Some(VitalKind::Fatigue),
             _ => None,
         }
     }
@@ -158,6 +176,7 @@ impl Vitals {
             temperature: 50,
             stress: 15,
             pain: 0,
+            fatigue: 0,
         }
     }
 
@@ -169,6 +188,7 @@ impl Vitals {
             VitalKind::Temperature => self.temperature,
             VitalKind::Stress => self.stress,
             VitalKind::Pain => self.pain,
+            VitalKind::Fatigue => self.fatigue,
         }
     }
 
@@ -179,6 +199,7 @@ impl Vitals {
         self.temperature = self.temperature.clamp(VITAL_MIN, VITAL_MAX);
         self.stress = self.stress.clamp(VITAL_MIN, VITAL_MAX);
         self.pain = self.pain.clamp(VITAL_MIN, VITAL_MAX);
+        self.fatigue = self.fatigue.clamp(VITAL_MIN, VITAL_MAX);
     }
 }
 
@@ -251,6 +272,7 @@ mod tests {
             temperature: 50,
             stress: -1,
             pain: 250,
+            fatigue: 140,
         };
         vitals.clamp();
         assert_eq!(
@@ -261,6 +283,7 @@ mod tests {
                 temperature: 50,
                 stress: 0,
                 pain: 100,
+                fatigue: 100,
             }
         );
     }
@@ -303,6 +326,23 @@ mod tests {
             level(VitalKind::Pain, PAIN_PENALTY_THRESHOLD - 1),
             VitalLevel::Caution
         );
+    }
+
+    #[test]
+    fn fatigue_condition_matches_check_penalty_bands() {
+        use VitalLevel::{Caution, Danger, Fine};
+        let level = |value: i32| VitalKind::Fatigue.condition(value).1;
+        assert_eq!(VitalKind::Fatigue.label(), "피로");
+        assert_eq!(level(0), Fine);
+        assert_eq!(level(39), Fine);
+        assert_eq!(level(40), Caution);
+        assert_eq!(level(69), Caution);
+        assert_eq!(level(70), Danger);
+        assert_eq!(level(89), Danger);
+        assert_eq!(level(90), Danger);
+        assert_eq!(level(100), Danger);
+        assert_eq!(VitalKind::parse("fatigue"), Some(VitalKind::Fatigue));
+        assert_eq!(Vitals::starter().fatigue, 0);
     }
 
     #[test]

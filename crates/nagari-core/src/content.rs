@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use crate::action::{ActionDef, ModifierSource};
 use crate::item::{ItemDef, Items, StarterItem};
+use crate::solar::{SolarTerm, SolarTerms};
 use crate::world::{LocationDef, World, ZoneDef};
 
 /// zones.json 파일 구조.
@@ -44,12 +45,20 @@ struct ItemsFile {
     starter: Vec<StarterItem>,
 }
 
+/// solar_terms.json 파일 구조.
+#[derive(Debug, Deserialize)]
+struct SolarTermsFile {
+    #[serde(default)]
+    terms: Vec<SolarTerm>,
+}
+
 /// 검증된 게임 콘텐츠.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Content {
     pub world: World,
     pub actions: Vec<ActionDef>,
     pub items: Items,
+    pub solar: SolarTerms,
 }
 
 /// 콘텐츠 로딩 오류.
@@ -80,13 +89,14 @@ impl fmt::Display for ContentError {
 impl std::error::Error for ContentError {}
 
 impl Content {
-    /// `content/` 디렉터리에서 네 JSON 파일을 읽어 검증한다.
+    /// `content/` 디렉터리에서 다섯 JSON 파일을 읽어 검증한다.
     pub fn load_dir(dir: &Path) -> Result<Self, ContentError> {
         let zones = read_file(dir, "zones.json")?;
         let locations = read_file(dir, "locations.json")?;
         let actions = read_file(dir, "actions.json")?;
         let items = read_file(dir, "items.json")?;
-        Self::from_json(&zones, &locations, &actions, &items)
+        let solar = read_file(dir, "solar_terms.json")?;
+        Self::from_json(&zones, &locations, &actions, &items, &solar)
     }
 
     /// JSON 문자열에서 콘텐츠를 만든다.
@@ -95,11 +105,14 @@ impl Content {
         locations_json: &str,
         actions_json: &str,
         items_json: &str,
+        solar_json: &str,
     ) -> Result<Self, ContentError> {
         let zones: ZonesFile = parse("zones.json", zones_json)?;
         let locations: LocationsFile = parse("locations.json", locations_json)?;
         let actions: ActionsFile = parse("actions.json", actions_json)?;
         let items: ItemsFile = parse("items.json", items_json)?;
+        let solar: SolarTermsFile = parse("solar_terms.json", solar_json)?;
+        let solar = SolarTerms::new(solar.terms).map_err(ContentError::Validation)?;
 
         let world = World::new(
             zones.zones,
@@ -279,6 +292,7 @@ impl Content {
             world,
             actions: actions.actions,
             items,
+            solar,
         })
     }
 
@@ -314,6 +328,10 @@ fn parse<T: for<'de> Deserialize<'de>>(file: &'static str, json: &str) -> Result
 mod tests {
     use super::*;
     use crate::item::ItemSlot;
+
+    fn solar() -> String {
+        crate::solar::test_json()
+    }
 
     const ZONES: &str = r#"{
         "zones": [
@@ -393,7 +411,7 @@ mod tests {
 
     #[test]
     fn loads_valid_fixture() {
-        let content = Content::from_json(ZONES, LOCATIONS, ACTIONS, ITEMS).unwrap();
+        let content = Content::from_json(ZONES, LOCATIONS, ACTIONS, ITEMS, &solar()).unwrap();
         assert_eq!(content.world.start_location(), "home");
         assert_eq!(content.actions_at("home").count(), 1);
         assert_eq!(content.actions_at("hall").count(), 0);
@@ -413,7 +431,7 @@ mod tests {
             "\"zone_id\": \"village\",\n                \"name\": \"회관\"",
             "\"zone_id\": \"ghost\",\n                \"name\": \"회관\"",
         );
-        let error = Content::from_json(ZONES, &broken, ACTIONS, ITEMS).unwrap_err();
+        let error = Content::from_json(ZONES, &broken, ACTIONS, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -423,27 +441,67 @@ mod tests {
             "{ \"to\": \"hall\", \"base_minutes\": 4, \"outdoor\": true }",
             "{ \"to\": \"nowhere\", \"base_minutes\": 4, \"outdoor\": true }",
         );
-        assert!(Content::from_json(ZONES, &broken, ACTIONS, ITEMS).is_err());
+        assert!(Content::from_json(ZONES, &broken, ACTIONS, ITEMS, &solar()).is_err());
     }
 
     #[test]
     fn rejects_location_without_sheltered_flag() {
         let broken = LOCATIONS.replacen("        \"sheltered\": true,\n", "", 1);
-        let error = Content::from_json(ZONES, &broken, ACTIONS, ITEMS).unwrap_err();
+        let error = Content::from_json(ZONES, &broken, ACTIONS, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Parse { .. }));
+    }
+
+    #[test]
+    fn missing_sleep_spot_defaults_to_false() {
+        // 시험 장소 JSON에는 sleep_spot이 없다.
+        assert!(!LOCATIONS.contains("sleep_spot"));
+        let content = Content::from_json(ZONES, LOCATIONS, ACTIONS, ITEMS, &solar()).unwrap();
+        assert!(
+            content
+                .world
+                .locations()
+                .all(|location| !location.sleep_spot)
+        );
+        let with_spot = LOCATIONS.replacen(
+            "\"sheltered\": true,",
+            "\"sheltered\": true,\n                \"sleep_spot\": true,",
+            1,
+        );
+        let content = Content::from_json(ZONES, &with_spot, ACTIONS, ITEMS, &solar()).unwrap();
+        assert!(content.world.location("home").unwrap().sleep_spot);
+        assert!(!content.world.location("hall").unwrap().sleep_spot);
+    }
+
+    #[test]
+    fn rejects_broken_solar_terms_through_the_loader() {
+        for broken in [
+            "{ broken",
+            "{}",
+            "{\"terms\": []}",
+            "{\"terms\": [{\"name\": \"\", \"month\": 1, \"day\": 1, \"sunrise_minute\": 0, \"sunset_minute\": 1}]}",
+        ] {
+            let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, ITEMS, broken).unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    ContentError::Parse { .. } | ContentError::Validation(_)
+                ),
+                "깨진 절기 표는 거부되어야 한다: {broken}"
+            );
+        }
     }
 
     #[test]
     fn rejects_unknown_action_location() {
         let broken = ACTIONS.replace("\"location_id\": \"home\"", "\"location_id\": \"ghost\"");
-        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
     #[test]
     fn rejects_invalid_modifier_source() {
         let broken = ACTIONS.replace("\"skill:fishing\"", "\"magic:fire\"");
-        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -453,7 +511,7 @@ mod tests {
             "\"base_minutes\": 30,",
             "\"cost_krw\": -100,\n                \"base_minutes\": 30,",
         );
-        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -465,7 +523,7 @@ mod tests {
             .map(|(body, _)| body.trim())
             .unwrap();
         let doubled = format!(r#"{{ "actions": [ {body}, {body} ] }}"#);
-        let error = Content::from_json(ZONES, LOCATIONS, &doubled, ITEMS).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &doubled, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -475,7 +533,7 @@ mod tests {
             "\"success\": { \"message\": \"쉬었다\", \"stress\": -5 }",
             "\"success\": { \"message\": \"쉬었다\", \"grant_items\": [ { \"id\": \"ghost\", \"count\": 1 } ] }",
         );
-        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &broken, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -485,35 +543,35 @@ mod tests {
             "{ \"id\": \"rope\", \"name\": \"밧줄\", \"description\": \"밧줄\" }",
             "{ \"id\": \"rope\", \"name\": \"밧줄\", \"description\": \"밧줄\" }, { \"id\": \"rope\", \"name\": \"밧줄\", \"description\": \"밧줄\" }",
         );
-        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &doubled).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &doubled, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
     #[test]
     fn rejects_unknown_item_slot() {
         let broken = ITEMS.replace("\"slot\": \"top\"", "\"slot\": \"gloves\"");
-        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Parse { .. }));
     }
 
     #[test]
     fn rejects_bag_without_capacity() {
         let broken = ITEMS.replace("\"capacity\": 4", "\"capacity\": 0");
-        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
     #[test]
     fn rejects_underwear_without_durability() {
         let broken = ITEMS.replace("\"max_durability\": 10", "\"max_durability\": 0");
-        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
     #[test]
     fn rejects_starter_with_unknown_id() {
         let broken = ITEMS.replace("{ \"id\": \"rope\" }", "{ \"id\": \"ghost\" }");
-        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -523,7 +581,7 @@ mod tests {
             "{ \"id\": \"rope\" }",
             "{ \"id\": \"shirt\", \"equipped\": true }",
         );
-        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -533,13 +591,13 @@ mod tests {
             "{ \"id\": \"rope\" }",
             "{ \"id\": \"rope\", \"equipped\": true }",
         );
-        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, ACTIONS, &broken, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
     #[test]
     fn rejects_malformed_json() {
-        let error = Content::from_json("{", LOCATIONS, ACTIONS, ITEMS).unwrap_err();
+        let error = Content::from_json("{", LOCATIONS, ACTIONS, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Parse { .. }));
     }
 
@@ -681,6 +739,16 @@ mod tests {
         let storage = home.storage.as_ref().expect("집 보관함이 있어야 한다");
         assert_eq!(storage.name, "집 보관함");
         assert_eq!(storage.capacity, 20);
+        // Phase 7: 집만 잘 곳이며 절기 24개가 실제로 읽힌다.
+        assert!(home.sleep_spot);
+        assert_eq!(content.solar.terms().len(), 24);
+        assert!(
+            content
+                .world
+                .locations()
+                .filter(|location| location.id != "home")
+                .all(|location| !location.sleep_spot)
+        );
         assert_eq!(
             content.action("mart_noodles").unwrap().opens_at_hour,
             Some(8)
@@ -698,21 +766,21 @@ mod tests {
     fn accepts_a_valid_catch_table() {
         let json =
             with_catch_table("[ { \"id\": \"rope\", \"weight\": 62, \"skill_bonus\": -4 } ]");
-        let content = Content::from_json(ZONES, LOCATIONS, &json, ITEMS).unwrap();
+        let content = Content::from_json(ZONES, LOCATIONS, &json, ITEMS, &solar()).unwrap();
         assert_eq!(content.action("rest").unwrap().catch_table.len(), 1);
     }
 
     #[test]
     fn rejects_catch_item_that_is_not_an_item() {
         let json = with_catch_table("[ { \"id\": \"ghost\", \"weight\": 10 } ]");
-        let error = Content::from_json(ZONES, LOCATIONS, &json, ITEMS).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &json, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
     #[test]
     fn rejects_catch_weight_below_one() {
         let json = with_catch_table("[ { \"id\": \"rope\", \"weight\": 0 } ]");
-        let error = Content::from_json(ZONES, LOCATIONS, &json, ITEMS).unwrap_err();
+        let error = Content::from_json(ZONES, LOCATIONS, &json, ITEMS, &solar()).unwrap_err();
         assert!(matches!(error, ContentError::Validation(_)));
     }
 
@@ -727,7 +795,8 @@ mod tests {
 
     #[test]
     fn accepts_a_complete_opening_window() {
-        let content = Content::from_json(ZONES, LOCATIONS, &with_hours("8", "18"), ITEMS).unwrap();
+        let content =
+            Content::from_json(ZONES, LOCATIONS, &with_hours("8", "18"), ITEMS, &solar()).unwrap();
         let def = content.action("rest").unwrap();
         assert_eq!(def.opens_at_hour, Some(8));
         assert_eq!(def.closes_at_hour, Some(18));
@@ -740,14 +809,14 @@ mod tests {
             "\"base_success_chance\": 100,\n                \"opens_at_hour\": 8,",
         );
         assert!(matches!(
-            Content::from_json(ZONES, LOCATIONS, &half, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, LOCATIONS, &half, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
         for (opens, closes) in [("18", "8"), ("8", "8"), ("8", "24")] {
             let broken = with_hours(opens, closes);
             assert!(
                 matches!(
-                    Content::from_json(ZONES, LOCATIONS, &broken, ITEMS).unwrap_err(),
+                    Content::from_json(ZONES, LOCATIONS, &broken, ITEMS, &solar()).unwrap_err(),
                     ContentError::Validation(_)
                 ),
                 "{opens}~{closes} 시각은 거부되어야 한다"
@@ -762,7 +831,7 @@ mod tests {
             "\"requires_item\": { \"id\": \"ghost\", \"count\": 1 },\n                \"chance_modifiers\": [",
         );
         assert!(matches!(
-            Content::from_json(ZONES, LOCATIONS, &required, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, LOCATIONS, &required, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
 
@@ -771,7 +840,7 @@ mod tests {
             "\"success\": { \"message\": \"쉬었다\", \"consume_items\": [ { \"id\": \"ghost\", \"count\": 1 } ] }",
         );
         assert!(matches!(
-            Content::from_json(ZONES, LOCATIONS, &consumed, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, LOCATIONS, &consumed, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
     }
@@ -788,7 +857,7 @@ mod tests {
         let json = with_ingredients(
             "[ { \"id\": \"rope\", \"count\": 1 }, { \"id\": \"shirt\", \"count\": 2, \"key\": true } ]",
         );
-        let content = Content::from_json(ZONES, LOCATIONS, &json, ITEMS).unwrap();
+        let content = Content::from_json(ZONES, LOCATIONS, &json, ITEMS, &solar()).unwrap();
         let def = content.action("rest").unwrap();
         assert_eq!(def.ingredients.len(), 2);
         assert!(!def.ingredients[0].key);
@@ -800,13 +869,13 @@ mod tests {
         // 없는 재료 id
         let unknown = with_ingredients("[ { \"id\": \"ghost\", \"count\": 1 } ]");
         assert!(matches!(
-            Content::from_json(ZONES, LOCATIONS, &unknown, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, LOCATIONS, &unknown, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
         // 개수 0
         let zero = with_ingredients("[ { \"id\": \"rope\", \"count\": 0 } ]");
         assert!(matches!(
-            Content::from_json(ZONES, LOCATIONS, &zero, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, LOCATIONS, &zero, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
         // 같은 재료 중복
@@ -814,7 +883,7 @@ mod tests {
             "[ { \"id\": \"rope\", \"count\": 1 }, { \"id\": \"rope\", \"count\": 1 } ]",
         );
         assert!(matches!(
-            Content::from_json(ZONES, LOCATIONS, &duplicate, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, LOCATIONS, &duplicate, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
         // requires_item과 함께 쓰기
@@ -823,7 +892,7 @@ mod tests {
             "\"requires_item\": { \"id\": \"rope\", \"count\": 1 },\n                \"chance_modifiers\": [",
         );
         assert!(matches!(
-            Content::from_json(ZONES, LOCATIONS, &both, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, LOCATIONS, &both, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
     }
@@ -841,7 +910,7 @@ mod tests {
                 "\"sheltered\": false,\n                \"storage\": { \"name\": \"보관함\", \"capacity\": 20 },",
             );
         assert!(matches!(
-            Content::from_json(ZONES, &two, ACTIONS, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, &two, ACTIONS, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
         // 수용량 0
@@ -850,7 +919,7 @@ mod tests {
             "\"sheltered\": true,\n                \"storage\": { \"name\": \"보관함\", \"capacity\": 0 },",
         );
         assert!(matches!(
-            Content::from_json(ZONES, &zero, ACTIONS, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, &zero, ACTIONS, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
         // 빈 이름
@@ -859,7 +928,7 @@ mod tests {
             "\"sheltered\": true,\n                \"storage\": { \"name\": \"  \", \"capacity\": 20 },",
         );
         assert!(matches!(
-            Content::from_json(ZONES, &empty, ACTIONS, ITEMS).unwrap_err(),
+            Content::from_json(ZONES, &empty, ACTIONS, ITEMS, &solar()).unwrap_err(),
             ContentError::Validation(_)
         ));
         // 하나는 된다
@@ -867,7 +936,7 @@ mod tests {
             "\"sheltered\": true,",
             "\"sheltered\": true,\n                \"storage\": { \"name\": \"집 보관함\", \"capacity\": 20 },",
         );
-        let content = Content::from_json(ZONES, &one, ACTIONS, ITEMS).unwrap();
+        let content = Content::from_json(ZONES, &one, ACTIONS, ITEMS, &solar()).unwrap();
         assert_eq!(
             content.world.storage_location().unwrap().id,
             "home".to_string()

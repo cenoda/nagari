@@ -10,7 +10,8 @@ use crate::content::Content;
 use crate::item::{ITEM_SLOTS, ItemDef, ItemSlot, Items};
 use crate::player::{Player, VITAL_KINDS, VitalKind, VitalLevel};
 use crate::rng::CoreRng;
-use crate::time::GameDateTime;
+use crate::solar::SolarTerms;
+use crate::time::{GameDateTime, minute_label};
 use crate::weather::{WEATHER_INTERVAL_MINUTES, Weather, WeatherKind};
 use crate::world::{MapPosition, World};
 
@@ -56,6 +57,32 @@ pub const STARVATION_HEALTH_TICK_MINUTES: u32 = 60;
 pub const SURVIVAL_CHANCE_PERCENT: i32 = 60;
 /// 보건소 이송 직후 체력.
 pub const HOSPITAL_RECOVERY_HEALTH: i32 = 20;
+/// 생체리듬 초기값(1/100 단위).
+pub const RHYTHM_INITIAL: i32 = 7500;
+/// 생체리듬 상한(1/100 단위).
+pub const RHYTHM_MAX: i32 = 10000;
+/// 생체리듬 하위 구간 끝(0 이상 이 값 미만).
+pub const RHYTHM_LOW_END: i32 = 4000;
+/// 생체리듬 상위 구간 시작(이 값 이상).
+pub const RHYTHM_HIGH_START: i32 = 8000;
+/// 피로 1포인트당 단위.
+pub const FATIGUE_UNITS_PER_POINT: i32 = 100;
+/// 피로 판정 보정이 시작되는 값.
+pub const FATIGUE_PENALTY_THRESHOLD: i32 = 70;
+/// 피로 판정 보정이 커지는 값.
+pub const FATIGUE_HEAVY_THRESHOLD: i32 = 90;
+/// 최소 수면 시간(시간).
+pub const SLEEP_MIN_HOURS: u32 = 1;
+/// 최대 수면 시간(시간).
+pub const SLEEP_MAX_HOURS: u32 = 12;
+/// 잠들기 기본 시간(분).
+pub const SLEEP_BASE_LATENCY: u32 = 5;
+/// 낮에 잘 때 늘어나는 잠들기 시간(분).
+pub const SLEEP_DAY_LATENCY: u32 = 20;
+/// 이 피로 미만이면 개운해서 잠들기 어렵다.
+pub const SLEEP_RESTED_FATIGUE: i32 = 40;
+/// 개운할 때 늘어나는 잠들기 시간(분).
+pub const SLEEP_RESTED_LATENCY: u32 = 20;
 
 /// 게임 진행 상태.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +167,10 @@ pub enum SessionError {
     NotEnoughCash { available: i64 },
     /// 보관함에 둔 돈이 모자란다.
     NotEnoughStoredCash { available: i64 },
+    /// 잘 수 있는 시간이 아니다.
+    InvalidSleepMinutes { minutes: u32 },
+    /// 잘 수 없는 장소다.
+    CannotSleepHere,
 }
 
 impl fmt::Display for SessionError {
@@ -225,6 +256,13 @@ impl fmt::Display for SessionError {
             SessionError::NotEnoughStoredCash { available } => {
                 write!(f, "보관함에 둔 돈이 모자란다 (보관한 돈 {available}원)")
             }
+            SessionError::InvalidSleepMinutes { minutes } => {
+                write!(
+                    f,
+                    "잘 수 있는 시간은 {SLEEP_MIN_HOURS}~{SLEEP_MAX_HOURS}시간(1시간 단위)이다: {minutes}분"
+                )
+            }
+            SessionError::CannotSleepHere => write!(f, "여기서는 잘 수 없다"),
         }
     }
 }
@@ -268,11 +306,77 @@ struct TurnSnapshot {
     player: Player,
 }
 
+/// 생체리듬 구간별 수치.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RhythmBand {
+    /// 깨어 있을 때 분당 쌓이는 피로 단위.
+    awake_gain: u32,
+    /// 판정 보정.
+    check_points: i32,
+    /// 잠들기 추가 시간(분).
+    extra_latency: u32,
+    /// 잘 때 분당 회복되는 피로 단위.
+    recovery: u32,
+}
+
+/// 생체리듬 값(1/100 단위)이 속한 구간.
+const fn rhythm_band(rhythm_hundredths: i32) -> RhythmBand {
+    if rhythm_hundredths < RHYTHM_LOW_END {
+        RhythmBand {
+            awake_gain: 10,
+            check_points: -5,
+            extra_latency: 30,
+            recovery: 12,
+        }
+    } else if rhythm_hundredths < RHYTHM_HIGH_START {
+        RhythmBand {
+            awake_gain: 8,
+            check_points: 0,
+            extra_latency: 10,
+            recovery: 15,
+        }
+    } else {
+        RhythmBand {
+            awake_gain: 7,
+            check_points: 3,
+            extra_latency: 0,
+            recovery: 18,
+        }
+    }
+}
+
+/// 피로에 따른 판정 보정. 70 미만 0, 70~89 -10, 90 이상 -20.
+const fn fatigue_penalty(fatigue: i32) -> i32 {
+    if fatigue >= FATIGUE_HEAVY_THRESHOLD {
+        -20
+    } else if fatigue >= FATIGUE_PENALTY_THRESHOLD {
+        -10
+    } else {
+        0
+    }
+}
+
+/// 판정·수면에 붙는 간접 문구. 숨은 수치를 직접 말하지 않는다.
+fn condition_flavor(rhythm_hundredths: i32, fatigue: i32) -> Option<&'static str> {
+    if fatigue >= FATIGUE_HEAVY_THRESHOLD {
+        Some("눈꺼풀이 저절로 감긴다.")
+    } else if rhythm_hundredths < RHYTHM_LOW_END {
+        Some("몸이 무겁고 머리가 멍하다.")
+    } else if fatigue >= FATIGUE_PENALTY_THRESHOLD {
+        Some("피로가 몰려온다.")
+    } else if rhythm_hundredths >= RHYTHM_HIGH_START {
+        Some("이상하게 정신이 맑다.")
+    } else {
+        None
+    }
+}
+
 /// 게임 세션 전체.
 pub struct GameSession {
     pub(crate) world: World,
     pub(crate) actions: Vec<ActionDef>,
     pub(crate) items: Items,
+    pub(crate) solar: SolarTerms,
     pub(crate) player: Player,
     pub(crate) clock: GameDateTime,
     pub(crate) turn: u32,
@@ -295,10 +399,18 @@ pub struct GameSession {
     pub(crate) underwear_uid: Option<u64>,
     /// 실외 길을 걷는 중인지. 걷는 동안은 출발지가 실내여도 노출로 계산한다.
     pub(crate) walking_outdoors: bool,
+    /// 이동 중인지. 이동 분은 밤에 집 안팎을 가리지 않고 부재로 센다.
+    pub(crate) traveling: bool,
     /// 집 보관함에 둔 물건들. uid를 그대로 둔다.
     pub(crate) storage_items: Vec<crate::item::ItemInstance>,
     /// 보관함에 둔 돈(원). 0 이상이다.
     pub(crate) stored_cash_krw: i64,
+    /// 숨은 생체리듬(1/100 단위). 화면·세이브 요약에 노출하지 않는다.
+    pub(crate) rhythm_hundredths: i32,
+    /// 피로 단위의 100 미만 나머지.
+    pub(crate) fatigue_remainder: u32,
+    /// 이번 밤에 집을 비운 분. 일출 정산 때마다 0으로 돌아간다.
+    pub(crate) night_away_minutes: u32,
 }
 
 impl GameSession {
@@ -313,6 +425,7 @@ impl GameSession {
             world,
             actions,
             items,
+            solar,
         } = content;
         let mut rng = CoreRng::from_seed(seed);
         let weather = Weather::generate(&mut rng, start.season(), start.hour);
@@ -330,6 +443,7 @@ impl GameSession {
             world,
             actions,
             items,
+            solar,
             player,
             clock: start,
             turn: 0,
@@ -350,8 +464,12 @@ impl GameSession {
             underwear_tick: UNDERWEAR_WEAR_MINUTES,
             underwear_uid,
             walking_outdoors: false,
+            traveling: false,
             storage_items: Vec::new(),
             stored_cash_krw: 0,
+            rhythm_hundredths: RHYTHM_INITIAL,
+            fatigue_remainder: 0,
+            night_away_minutes: 0,
         };
 
         let opening = format!(
@@ -462,7 +580,11 @@ impl GameSession {
                         self.weather.kind,
                         &self.player.vitals,
                     ),
-                    success_chance: action::success_chance(definition, &self.player),
+                    success_chance: action::success_chance_adjusted(
+                        definition,
+                        &self.player,
+                        self.condition_adjustment(),
+                    ),
                 })
                 .collect()
         } else {
@@ -510,11 +632,28 @@ impl GameSession {
         let storage = self.storage_view(can_act);
 
         let log_start = self.log.len().saturating_sub(VIEW_LOG_LIMIT);
+        let (sunrise, sunset) = self.solar.sun_times(&self.clock);
+        let sleep_spot = self
+            .world
+            .location(&self.location)
+            .is_some_and(|def| def.sleep_spot);
         GameView {
             seed: self.seed,
             date_text: self.clock.date_label(),
             time_text: self.clock.time_label(),
             season_label: self.clock.season().label().to_string(),
+            daylight_label: if self.solar.is_day(&self.clock) {
+                "낮".to_string()
+            } else {
+                "밤".to_string()
+            },
+            sunrise_text: format!("일출 {}", minute_label(sunrise)),
+            sunset_text: format!("일몰 {}", minute_label(sunset)),
+            sleep_options: if can_act && sleep_spot {
+                sleep_options()
+            } else {
+                Vec::new()
+            },
             turn: self.turn,
             status: self.status,
             status_label: self.status.description().to_string(),
@@ -656,7 +795,9 @@ impl GameSession {
         self.latest_events.clear();
         self.turn += 1;
         self.walking_outdoors = connection.outdoor;
+        self.traveling = true;
         self.advance_minutes(minutes);
+        self.traveling = false;
         self.walking_outdoors = false;
         self.location = target_location_id.to_string();
         self.push_log(
@@ -778,9 +919,10 @@ impl GameSession {
         let before = self.capture_snapshot();
         self.latest_events.clear();
         self.turn += 1;
-        self.advance_minutes(STORAGE_MINUTES);
+        // 일출에 걸치는 틱이 보관 상태를 기준으로 도난을 정하도록 옮기기부터 한다.
         self.player.inventory.remove_carried(uid);
         self.storage_items.push(instance);
+        self.advance_minutes(STORAGE_MINUTES);
         self.push_log(
             LogKind::Action,
             format!(
@@ -818,9 +960,9 @@ impl GameSession {
         let before = self.capture_snapshot();
         self.latest_events.clear();
         self.turn += 1;
-        self.advance_minutes(STORAGE_MINUTES);
         let instance = self.storage_items.remove(index);
         self.player.inventory.add_carried_instance(instance);
+        self.advance_minutes(STORAGE_MINUTES);
         self.push_log(
             LogKind::Action,
             format!(
@@ -853,9 +995,9 @@ impl GameSession {
         let before = self.capture_snapshot();
         self.latest_events.clear();
         self.turn += 1;
-        self.advance_minutes(STORAGE_MINUTES);
         self.player.money_krw -= amount;
         self.stored_cash_krw += amount;
+        self.advance_minutes(STORAGE_MINUTES);
         self.push_log(
             LogKind::Action,
             format!("{storage_name}에 {}원을 넣었다.", format_krw(amount)),
@@ -884,9 +1026,9 @@ impl GameSession {
         let before = self.capture_snapshot();
         self.latest_events.clear();
         self.turn += 1;
-        self.advance_minutes(STORAGE_MINUTES);
         self.player.money_krw += amount;
         self.stored_cash_krw -= amount;
+        self.advance_minutes(STORAGE_MINUTES);
         self.push_log(
             LogKind::Action,
             format!("{storage_name}에서 {}원을 꺼냈다.", format_krw(amount)),
@@ -976,7 +1118,8 @@ impl GameSession {
             self.weather.kind,
             &self.player.vitals,
         );
-        let chance = action::success_chance(&definition, &self.player);
+        let chance =
+            action::success_chance_adjusted(&definition, &self.player, self.condition_adjustment());
         let dice = self.rng.roll_percent(chance);
         let outcome = if dice.success {
             &definition.success
@@ -988,7 +1131,7 @@ impl GameSession {
         } else {
             None
         };
-        let text = format!(
+        let mut text = format!(
             "{} — 성공 확률 {}%, 판정 {} ({}). {}",
             definition.name,
             dice.chance,
@@ -996,6 +1139,14 @@ impl GameSession {
             if dice.success { "성공" } else { "실패" },
             outcome.message
         );
+        if definition.base_success_chance > 0
+            && definition.base_success_chance < 100
+            && let Some(flavor) =
+                condition_flavor(self.rhythm_hundredths, self.player.vitals.fatigue)
+        {
+            text.push(' ');
+            text.push_str(flavor);
+        }
 
         let before = self.capture_snapshot();
         self.latest_events.clear();
@@ -1017,6 +1168,71 @@ impl GameSession {
         self.check_emergency();
         self.latest_changes = self.build_changes(&before, minutes);
         Ok(self.view())
+    }
+
+    /// 잠자기. 잘 수 있는 장소에서만 가능하며 1턴과 정확히 선택한 시간을 쓴다.
+    ///
+    /// 잠드는 데 걸리는 시간도 예산에 들어간다. 소요 시간 보정은 받지 않는다.
+    /// 체력이 0이 되면 그 분까지만 자고 기존 이송 규칙을 그대로 따른다.
+    pub fn perform_sleep(&mut self, minutes: u32) -> Result<GameView, SessionError> {
+        self.ensure_can_act()?;
+        let sleep_spot = self
+            .world
+            .location(&self.location)
+            .is_some_and(|def| def.sleep_spot);
+        if !sleep_spot {
+            return Err(SessionError::CannotSleepHere);
+        }
+        if !is_valid_sleep_minutes(minutes) {
+            return Err(SessionError::InvalidSleepMinutes { minutes });
+        }
+        let band = rhythm_band(self.rhythm_hundredths);
+        let mut latency = SLEEP_BASE_LATENCY + band.extra_latency;
+        if self.solar.is_day(&self.clock) {
+            latency += SLEEP_DAY_LATENCY;
+        }
+        if self.player.vitals.fatigue < SLEEP_RESTED_FATIGUE {
+            latency += SLEEP_RESTED_LATENCY;
+        }
+        let awake_budget = latency.min(minutes);
+        let rhythm_before = self.rhythm_hundredths;
+        let fatigue_before = self.player.vitals.fatigue;
+
+        let before = self.capture_snapshot();
+        self.latest_events.clear();
+        self.turn += 1;
+        let mut elapsed = 0;
+        for minute in 0..minutes {
+            let asleep = minute >= awake_budget;
+            let recovery = if asleep { band.recovery } else { 0 };
+            self.tick_minute(asleep, recovery);
+            elapsed += 1;
+            if self.player.vitals.health == 0 {
+                break;
+            }
+        }
+        let awake_used = awake_budget.min(elapsed);
+        let slept = elapsed - awake_used;
+        let mut text = if slept == 0 {
+            format!("잠을 청했지만 {elapsed}분 내내 뒤척이기만 했다.")
+        } else {
+            format!("잠을 청했다. {awake_used}분 만에 잠들어 {slept}분 잤다.")
+        };
+        if fatigue_before >= FATIGUE_HEAVY_THRESHOLD && slept > 0 {
+            text.push_str(" 눕자마자 정신이 끊겼다.");
+        } else if rhythm_before < RHYTHM_LOW_END {
+            text.push_str(" 몸이 무겁다.");
+        }
+        self.push_log(LogKind::Action, text);
+        self.check_emergency();
+        self.latest_changes = self.build_changes(&before, elapsed);
+        Ok(self.view())
+    }
+
+    /// 생체리듬·피로에 따른 판정 보정 합계. 목록과 판정이 함께 쓴다.
+    fn condition_adjustment(&self) -> i32 {
+        rhythm_band(self.rhythm_hundredths).check_points
+            + fatigue_penalty(self.player.vitals.fatigue)
     }
 
     /// 행동이 요구하는 물건을 충분히 들고 있는지. 요구가 없으면 늘 참이다.
@@ -1375,6 +1591,12 @@ impl GameSession {
         );
         push_stat_delta(
             &mut changes,
+            "피로",
+            self.player.vitals.fatigue - before.player.vitals.fatigue,
+            false,
+        );
+        push_stat_delta(
+            &mut changes,
             "근육량",
             self.player.muscle - before.player.muscle,
             true,
@@ -1560,12 +1782,132 @@ impl GameSession {
         target.clamp(0, 100)
     }
 
+    /// 깨어 있는 채로 분을 보낸다. 이동·행동·착용·보관 이동에 쓴다.
     fn advance_minutes(&mut self, minutes: u32) {
         for _ in 0..minutes {
-            self.clock.advance_minutes(1);
-            self.tick_weather();
-            self.tick_vitals();
+            self.tick_minute(false, 0);
         }
+    }
+
+    /// 1분을 보낸다. 구간 [t, t+1)의 낮·밤은 t 기준으로 정한 뒤 시계를
+    /// 밀고 날씨·기존 스탯·생리·부재를 순서대로 처리한 뒤 일출이면 도난을 정산한다.
+    fn tick_minute(&mut self, asleep: bool, sleep_recovery_rate: u32) {
+        let night = self.solar.is_night(&self.clock);
+        let traveling = self.traveling;
+        self.clock.advance_minutes(1);
+        self.tick_weather();
+        self.tick_vitals();
+        self.tick_physiology(night, asleep, sleep_recovery_rate);
+        self.tick_absence(night, traveling);
+        self.settle_theft_if_sunrise();
+    }
+
+    /// 생체리듬과 피로를 1분치 바꾼다. 낮·밤은 분이 시작되던 때 기준이다.
+    ///
+    /// 깨어 있을 때의 피로 증가는 분 시작 때의 생체리듬 구간으로 정하고,
+    /// 잘 때의 회복 속도는 수면 명령 시작 때 정한 값을 그대로 쓴다.
+    fn tick_physiology(&mut self, night: bool, asleep: bool, sleep_recovery_rate: u32) {
+        let before = self.rhythm_hundredths;
+        let drift = match (asleep, night) {
+            (false, true) => -3,
+            (true, false) => -4,
+            (true, true) => 2,
+            (false, false) => 0,
+        };
+        self.rhythm_hundredths = (before + drift).clamp(0, RHYTHM_MAX);
+        let delta = if asleep {
+            -(sleep_recovery_rate as i32)
+        } else {
+            rhythm_band(before).awake_gain as i32
+        };
+        let total = self.player.vitals.fatigue * FATIGUE_UNITS_PER_POINT
+            + self.fatigue_remainder as i32
+            + delta;
+        let total = total.clamp(0, FATIGUE_UNITS_PER_POINT * 100);
+        self.player.vitals.fatigue = total / FATIGUE_UNITS_PER_POINT;
+        self.fatigue_remainder = (total % FATIGUE_UNITS_PER_POINT) as u32;
+    }
+
+    /// 밤 부재 시간을 1분치 센다. 낮에는 세지 않고 자정은 무시한다.
+    ///
+    /// 이동 분은 경로·출발지·도착지를 가리지 않고 부재로 치고,
+    /// 그 밖에는 집(보관함이 있는 장소)에 있는지 없는지로만 가른다.
+    fn tick_absence(&mut self, night: bool, traveling: bool) {
+        if !night {
+            return;
+        }
+        let Some(home) = self.world.storage_location() else {
+            return;
+        };
+        let away = traveling || home.id != self.location;
+        if away {
+            self.night_away_minutes += 1;
+        }
+    }
+
+    /// 일출 시점에 밤 도둑을 정산한다. 밤새 집을 비운 비율만큼 10%까지 걸린다.
+    ///
+    /// 물건은 두 개 이상 있을 때 하나, 현금은 5원 이상 있을 때 5분의 1을 잃는다.
+    /// 마지막 한 개와 몸에 지닌 것·지갑은 건드리지 않는다. 잃을 게 없거나
+    /// 밤새 집에 있었으면 주사위를 굴리지 않는다.
+    fn settle_theft_if_sunrise(&mut self) {
+        let (sunrise, _) = self.solar.sun_times(&self.clock);
+        if self.clock.minute_of_day() != sunrise {
+            return;
+        }
+        let night_length = self.solar.preceding_night_length(&self.clock);
+        let absence = self.night_away_minutes;
+        self.night_away_minutes = 0;
+        let Some(home) = self.world.storage_location() else {
+            return;
+        };
+        let storage_name = home
+            .storage
+            .as_ref()
+            .map_or("집 보관함", |storage| storage.name.as_str())
+            .to_string();
+        if absence == 0 {
+            return;
+        }
+        let item_eligible = self.storage_items.len() >= 2;
+        let cash_loss = self.stored_cash_krw / 5;
+        let cash_eligible = self.stored_cash_krw >= 5;
+        if !item_eligible && !cash_eligible {
+            return;
+        }
+        if self.rng.roll_below(10 * night_length) >= absence {
+            return;
+        }
+        let take_cash = if item_eligible && cash_eligible {
+            self.rng.roll_below(2) == 0
+        } else {
+            cash_eligible
+        };
+        if take_cash {
+            self.stored_cash_krw -= cash_loss;
+            self.push_log(
+                LogKind::Danger,
+                format!(
+                    "아침에 보니 {storage_name}에 둔 돈 {}원이 없어졌다.",
+                    format_krw(cash_loss)
+                ),
+            );
+            return;
+        }
+        let mut uids: Vec<u64> = self.storage_items.iter().map(|row| row.uid).collect();
+        uids.sort_unstable();
+        let Some(&uid) = uids.get(self.rng.roll_below(uids.len() as u32) as usize) else {
+            return;
+        };
+        let Some(index) = self.storage_items.iter().position(|row| row.uid == uid) else {
+            return;
+        };
+        let stolen = self.storage_items.remove(index);
+        let name = self.item_name(&stolen.item_id);
+        self.push_log(
+            LogKind::Danger,
+            format!("아침에 보니 {storage_name}에 둔 {name} 한 개가 없어졌다."),
+        );
     }
 
     fn tick_weather(&mut self) {
@@ -1785,6 +2127,21 @@ fn skill_label(id: &str) -> &str {
     }
 }
 
+/// 허용된 수면 시간(1~12시간, 1시간 단위)인지 검사한다.
+fn is_valid_sleep_minutes(minutes: u32) -> bool {
+    (SLEEP_MIN_HOURS * 60..=SLEEP_MAX_HOURS * 60).contains(&minutes) && minutes.is_multiple_of(60)
+}
+
+/// 수면 선택지(1~12시간). 예상 수면 시간이나 숨은 수치는 내보내지 않는다.
+fn sleep_options() -> Vec<SleepOptionView> {
+    (SLEEP_MIN_HOURS..=SLEEP_MAX_HOURS)
+        .map(|hours| SleepOptionView {
+            minutes: hours * 60,
+            label: format!("{hours}시간"),
+        })
+        .collect()
+}
+
 /// 같은 물건(같은 id·같은 내구도)을 한 줄로 묶는다. 처음 나온 순서를 지키고,
 /// 대표 인스턴스는 가장 낮은 uid다. 소지 한도 계산과는 관계없는 표시용 묶음이다.
 fn group_instances(
@@ -1856,6 +2213,14 @@ pub struct GameView {
     pub date_text: String,
     pub time_text: String,
     pub season_label: String,
+    /// 낮·밤 표시. 시계 곁에 둔다.
+    pub daylight_label: String,
+    /// 오늘의 일출 시각 문구.
+    pub sunrise_text: String,
+    /// 오늘의 일몰 시각 문구.
+    pub sunset_text: String,
+    /// 수면 선택지. 움직일 수 없으면 비어 있다.
+    pub sleep_options: Vec<SleepOptionView>,
     pub turn: u32,
     pub status: GameStatus,
     pub status_label: String,
@@ -1982,6 +2347,16 @@ pub struct ActionView {
     pub success_chance: i32,
 }
 
+/// 수면 선택지 하나.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SleepOptionView {
+    /// 자는 시간(분). 잠드는 시간까지 포함한 예산이다.
+    pub minutes: u32,
+    /// 화면 표시 문구.
+    pub label: String,
+}
+
 /// 착용 슬롯 한 칸의 표시 상태.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2083,6 +2458,19 @@ mod tests {
 
     fn json(view: &GameView) -> String {
         serde_json::to_string(view).expect("직렬화 가능해야 한다")
+    }
+
+    /// 집에서 하는 기본 확률짜리 판정 행동. 보정 없이 기본 확률만 바꾼다.
+    fn home_check_action(session: &GameSession, base: i32) -> ActionDef {
+        let mut def = session
+            .actions
+            .iter()
+            .find(|definition| definition.id == "rest_at_home")
+            .cloned()
+            .expect("휴식 행동이 있어야 한다");
+        def.base_success_chance = base;
+        def.chance_modifiers = Vec::new();
+        def
     }
 
     #[test]
@@ -2621,8 +3009,14 @@ mod tests {
     }"#;
 
     fn mini_session(seed: u64) -> GameSession {
-        let content = Content::from_json(MINI_ZONES, MINI_LOCATIONS, MINI_ACTIONS, MINI_ITEMS)
-            .expect("시험용 콘텐츠가 읽혀야 한다");
+        let content = Content::from_json(
+            MINI_ZONES,
+            MINI_LOCATIONS,
+            MINI_ACTIONS,
+            MINI_ITEMS,
+            &crate::solar::test_json(),
+        )
+        .expect("시험용 콘텐츠가 읽혀야 한다");
         GameSession::new(content, seed)
     }
 
@@ -4020,5 +4414,674 @@ mod tests {
         assert_eq!(json(&a.view()), json(&b.view()));
         assert_eq!(a.stored_cash_krw, b.stored_cash_krw);
         assert_eq!(a.storage_items, b.storage_items);
+    }
+
+    #[test]
+    fn fatigue_gain_is_identical_split_or_continuous() {
+        let mut continuous = session(71);
+        continuous.advance_minutes(960);
+        let mut split = session(71);
+        for _ in 0..16 {
+            split.advance_minutes(60);
+        }
+        // 중립 구간 960분 × 8단위 = 76.80포인트.
+        for who in [&continuous, &split] {
+            assert_eq!(who.player.vitals.fatigue, 76);
+            assert_eq!(who.fatigue_remainder, 80);
+        }
+        assert_eq!(split.rhythm_hundredths, continuous.rhythm_hundredths);
+        assert_eq!(split.player.vitals.hunger, continuous.player.vitals.hunger);
+    }
+
+    #[test]
+    fn rhythm_and_fatigue_clamp_at_both_ends() {
+        let mut low = session(72);
+        low.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        low.rhythm_hundredths = 5;
+        low.player.vitals.fatigue = 99;
+        low.fatigue_remainder = 99;
+        low.advance_minutes(10);
+        assert_eq!(low.rhythm_hundredths, 0);
+        assert_eq!(low.player.vitals.fatigue, 100);
+        assert_eq!(low.fatigue_remainder, 0);
+
+        let mut high = session(72);
+        high.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        high.rhythm_hundredths = 9999;
+        high.player.vitals.fatigue = 50;
+        high.perform_sleep(480).unwrap();
+        assert_eq!(high.rhythm_hundredths, 10000);
+        assert_eq!(high.player.vitals.fatigue, 0);
+        assert_eq!(high.fatigue_remainder, 0);
+    }
+
+    #[test]
+    fn rhythm_band_edges_set_gain_check_and_latency() {
+        for (rhythm, gain) in [(3999, 10), (4000, 8), (7999, 8), (8000, 7)] {
+            let mut s = session(73);
+            s.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+            s.rhythm_hundredths = rhythm;
+            s.advance_minutes(1);
+            assert_eq!(s.fatigue_remainder, gain, "리듬 {rhythm}의 분당 피로");
+            assert_eq!(s.player.vitals.fatigue, 0);
+        }
+        // 밤·집·피로 50이면 잠들기 시간은 5 + 구간 추가분이다.
+        for (rhythm, slept) in [(3999, 25), (4000, 45), (7999, 45), (8000, 55)] {
+            let mut s = session(73);
+            s.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+            s.rhythm_hundredths = rhythm;
+            s.player.vitals.fatigue = 50;
+            s.perform_sleep(60).unwrap();
+            let report = s.latest_events.last().unwrap();
+            assert!(
+                report.text.contains(&format!("{slept}분 잤다")),
+                "리듬 {rhythm}: {}",
+                report.text
+            );
+        }
+        for (rhythm, points) in [(3999, -5), (4000, 0), (7999, 0), (8000, 3)] {
+            let mut s = session(73);
+            s.actions = vec![home_check_action(&s, 50)];
+            s.rhythm_hundredths = rhythm;
+            assert_eq!(
+                s.view().actions[0].success_chance,
+                50 + points,
+                "리듬 {rhythm}의 판정 보정"
+            );
+        }
+    }
+
+    #[test]
+    fn fatigue_bands_adjust_preview_and_roll_together() {
+        for (fatigue, chance) in [(69, 50), (70, 40), (89, 40), (90, 30)] {
+            let mut s = session(74);
+            s.actions = vec![home_check_action(&s, 50)];
+            s.player.vitals.fatigue = fatigue;
+            assert_eq!(s.view().actions[0].success_chance, chance, "피로 {fatigue}");
+            s.perform_action("rest_at_home").unwrap();
+            let report = s
+                .latest_events
+                .iter()
+                .find(|entry| entry.text.contains("성공 확률"))
+                .unwrap();
+            assert!(
+                report.text.contains(&format!("성공 확률 {chance}%")),
+                "피로 {fatigue}: {}",
+                report.text
+            );
+        }
+        let mut both = session(74);
+        both.actions = vec![home_check_action(&both, 50)];
+        both.rhythm_hundredths = 0;
+        both.player.vitals.fatigue = 90;
+        assert_eq!(both.view().actions[0].success_chance, 25);
+    }
+
+    #[test]
+    fn guaranteed_actions_ignore_condition_and_stay_quiet() {
+        for base in [0, 100] {
+            let mut s = session(75);
+            s.actions = vec![home_check_action(&s, base)];
+            s.rhythm_hundredths = 0;
+            s.player.vitals.fatigue = 100;
+            assert_eq!(s.view().actions[0].success_chance, base);
+            s.perform_action("rest_at_home").unwrap();
+            let report = s
+                .latest_events
+                .iter()
+                .find(|entry| entry.text.contains("성공 확률"))
+                .unwrap();
+            assert!(report.text.contains(&format!("성공 확률 {base}%")));
+            for flavor in ["눈꺼풀이", "몸이 무겁", "피로가 몰려", "정신이 맑"] {
+                assert!(
+                    !report.text.contains(flavor),
+                    "확정 판정에 간접 문구가 없어야 한다: {}",
+                    report.text
+                );
+            }
+        }
+        let mut s = session(75);
+        s.actions = vec![home_check_action(&s, 50)];
+        s.rhythm_hundredths = 9000;
+        s.perform_action("rest_at_home").unwrap();
+        let report = s
+            .latest_events
+            .iter()
+            .find(|entry| entry.text.contains("성공 확률"))
+            .unwrap();
+        assert!(report.text.contains("이상하게 정신이 맑다."));
+    }
+
+    #[test]
+    fn sleep_latency_and_tossing_when_rested_in_daytime() {
+        let mut home = session(76);
+        home.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        home.player.vitals.fatigue = 50;
+        let view = home.perform_sleep(60).unwrap();
+        assert_eq!(view.turn, 1);
+        assert_eq!(home.clock, GameDateTime::new(2007, 3, 1, 23, 0).unwrap());
+        let report = home.latest_events.last().unwrap();
+        assert!(
+            report.text.contains("15분 만에 잠들어 45분 잤다"),
+            "{}",
+            report.text
+        );
+
+        let mut restless = session(76);
+        restless.clock = GameDateTime::new(2007, 3, 1, 13, 0).unwrap();
+        restless.rhythm_hundredths = 2_000;
+        restless.player.vitals.fatigue = 10;
+        restless.perform_sleep(60).unwrap();
+        assert_eq!(
+            restless.clock,
+            GameDateTime::new(2007, 3, 1, 14, 0).unwrap()
+        );
+        let report = restless.latest_events.last().unwrap();
+        assert!(
+            report.text.contains("60분 내내 뒤척이기만 했다"),
+            "{}",
+            report.text
+        );
+    }
+
+    #[test]
+    fn sleep_rejects_non_sleep_spot_without_side_effects() {
+        let mut s = session(76);
+        s.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        s.location = "neighbor_house".to_string();
+        s.player.vitals.fatigue = 50;
+        let clock = s.clock;
+        let words = s.rng.state().words;
+        assert!(matches!(
+            s.perform_sleep(60),
+            Err(SessionError::CannotSleepHere)
+        ));
+        assert_eq!(s.turn, 0);
+        assert_eq!(s.clock, clock);
+        assert_eq!(s.rng.state().words, words);
+        assert_eq!(s.night_away_minutes, 0);
+    }
+
+    #[test]
+    fn eight_quiet_hours_at_home_match_the_spec_example() {
+        let mut s = session(77);
+        s.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        s.player.vitals.fatigue = 80;
+        s.perform_sleep(480).unwrap();
+        assert_eq!(s.clock, GameDateTime::new(2007, 3, 2, 6, 0).unwrap());
+        // 80 + 15×0.08 − 465×0.15 = 11.45.
+        assert_eq!(s.player.vitals.fatigue, 11);
+        assert_eq!(s.fatigue_remainder, 45);
+        assert_eq!(s.rhythm_hundredths, 8385);
+        assert_eq!(s.turn, 1);
+    }
+
+    #[test]
+    fn sleep_crosses_sunset_and_sunrise_with_exact_time() {
+        let mut s = session(78);
+        s.clock = GameDateTime::new(2007, 3, 1, 17, 0).unwrap();
+        s.player.vitals.fatigue = 50;
+        s.perform_sleep(480).unwrap();
+        assert_eq!(s.clock, GameDateTime::new(2007, 3, 2, 1, 0).unwrap());
+        assert_eq!(s.turn, 1);
+
+        let mut dawn = session(78);
+        dawn.clock = GameDateTime::new(2007, 3, 1, 23, 0).unwrap();
+        dawn.player.vitals.fatigue = 50;
+        dawn.night_away_minutes = 100;
+        dawn.perform_sleep(480).unwrap();
+        assert_eq!(dawn.clock, GameDateTime::new(2007, 3, 2, 7, 0).unwrap());
+        // 일출에 정산하고 낮에는 다시 쌓이지 않는다.
+        assert_eq!(dawn.night_away_minutes, 0);
+    }
+
+    #[test]
+    fn sleep_interruption_reports_actual_time_and_resolves_emergency_once() {
+        let mut s = session(79);
+        s.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        s.player.vitals.health = 1;
+        s.player.vitals.hunger = 100;
+        s.player.vitals.fatigue = 50;
+        s.perform_sleep(480).unwrap();
+        // 굶주림 틱 60분째에 체력이 0이 되어 멈춘다.
+        assert_eq!(s.clock, GameDateTime::new(2007, 3, 1, 23, 0).unwrap());
+        assert_eq!(s.turn, 1);
+        assert_ne!(s.status, GameStatus::Alive);
+        assert_eq!(s.location, s.world.emergency_destination().to_string());
+        let report = s
+            .latest_events
+            .iter()
+            .find(|entry| entry.text.contains("잠을 청"))
+            .unwrap();
+        assert!(
+            report.text.contains("15분 만에 잠들어 45분 잤다"),
+            "{}",
+            report.text
+        );
+        assert!(
+            s.latest_changes
+                .iter()
+                .any(|change| change.label == "시간" && change.value == "+60분")
+        );
+    }
+
+    #[test]
+    fn sleep_keeps_weather_and_hunger_ticks_and_reports_them() {
+        let mut s = session(80);
+        s.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        s.minutes_until_weather_change = 10;
+        s.player.vitals.fatigue = 50;
+        let hunger_before = s.player.vitals.hunger;
+        s.perform_sleep(60).unwrap();
+        assert!(s.player.vitals.hunger > hunger_before);
+        assert!(s.latest_events.len() >= 2);
+        assert!(
+            s.latest_events
+                .iter()
+                .any(|entry| entry.text.contains("날씨가 바뀌었다"))
+        );
+        let last = s.latest_events.last().unwrap();
+        assert!(last.text.contains("잠을 청"), "{}", last.text);
+        assert!(s.latest_changes.iter().any(|change| change.label == "피로"));
+    }
+
+    #[test]
+    fn sleep_rejects_bad_minutes_and_statuses_without_side_effects() {
+        let mut s = session(81);
+        let clock = s.clock;
+        let words = s.rng.state().words;
+        assert!(matches!(
+            s.perform_sleep(30),
+            Err(SessionError::InvalidSleepMinutes { minutes: 30 })
+        ));
+        assert!(matches!(
+            s.perform_sleep(0),
+            Err(SessionError::InvalidSleepMinutes { .. })
+        ));
+        assert!(matches!(
+            s.perform_sleep(90),
+            Err(SessionError::InvalidSleepMinutes { minutes: 90 })
+        ));
+        assert!(matches!(
+            s.perform_sleep(780),
+            Err(SessionError::InvalidSleepMinutes { minutes: 780 })
+        ));
+        assert_eq!(s.turn, 0);
+        assert_eq!(s.clock, clock);
+        assert_eq!(s.rng.state().words, words);
+
+        s.status = GameStatus::Hospitalized;
+        assert!(matches!(
+            s.perform_sleep(60),
+            Err(SessionError::Hospitalized)
+        ));
+        s.status = GameStatus::Deceased;
+        assert!(matches!(s.perform_sleep(60), Err(SessionError::Deceased)));
+        assert_eq!(s.turn, 0);
+        assert_eq!(s.clock, clock);
+        assert_eq!(s.rng.state().words, words);
+    }
+
+    #[test]
+    fn sleep_view_offers_hourly_options_only_at_sleep_spot() {
+        let home = session(82);
+        let options = home.view().sleep_options;
+        assert_eq!(options.len(), 12);
+        assert_eq!(options[0].minutes, 60);
+        assert_eq!(options[0].label, "1시간");
+        assert_eq!(options[11].minutes, 720);
+        assert_eq!(options[11].label, "12시간");
+        assert_eq!(home.view().daylight_label, "낮");
+        assert_eq!(home.view().sunrise_text, "일출 06:46");
+        assert_eq!(home.view().sunset_text, "일몰 18:10");
+
+        let mut away = session(82);
+        away.location = "neighbor_house".to_string();
+        assert!(away.view().sleep_options.is_empty());
+
+        let mut night = session(82);
+        night.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        assert_eq!(night.view().daylight_label, "밤");
+
+        let mut ill = session(82);
+        ill.status = GameStatus::Hospitalized;
+        assert!(ill.view().sleep_options.is_empty());
+    }
+
+    #[test]
+    fn same_seed_replays_sleep_commands() {
+        let mut a = session(400);
+        let mut b = session(400);
+        a.perform_sleep(480).unwrap();
+        b.perform_sleep(480).unwrap();
+        assert_eq!(json(&a.view()), json(&b.view()));
+        a.travel("neighbor_house").unwrap();
+        b.travel("neighbor_house").unwrap();
+        a.travel("home").unwrap();
+        b.travel("home").unwrap();
+        a.perform_sleep(60).unwrap();
+        b.perform_sleep(60).unwrap();
+        assert_eq!(json(&a.view()), json(&b.view()));
+        assert_eq!(a.night_away_minutes, b.night_away_minutes);
+        assert_eq!(a.rhythm_hundredths, b.rhythm_hundredths);
+    }
+
+    #[test]
+    fn night_absence_accumulates_across_midnight() {
+        let mut s = session(83);
+        s.location = "neighbor_house".to_string();
+        s.clock = GameDateTime::new(2007, 3, 1, 23, 30).unwrap();
+        s.advance_minutes(60);
+        assert_eq!(s.night_away_minutes, 60);
+        s.advance_minutes(60);
+        // 자정을 넘겨도 0으로 돌아가지 않는다.
+        assert_eq!(s.night_away_minutes, 120);
+        assert_eq!(s.clock, GameDateTime::new(2007, 3, 2, 1, 30).unwrap());
+    }
+
+    #[test]
+    fn travel_minutes_count_as_away_at_night_only() {
+        let mut night = session(84);
+        night.clock = GameDateTime::new(2007, 3, 1, 20, 0).unwrap();
+        night.travel("neighbor_house").unwrap();
+        // 집에서 출발해도 이동 분은 전부 부재다.
+        assert!(night.night_away_minutes > 0);
+
+        let mut indoor = session(84);
+        indoor.clock = GameDateTime::new(2007, 3, 1, 20, 0).unwrap();
+        indoor.traveling = true;
+        indoor.advance_minutes(5);
+        indoor.traveling = false;
+        assert_eq!(indoor.night_away_minutes, 5);
+
+        let mut day = session(84);
+        day.travel("neighbor_house").unwrap();
+        assert_eq!(day.night_away_minutes, 0);
+    }
+
+    #[test]
+    fn staying_away_counts_but_sleeping_home_is_safe() {
+        let mut away = session(85);
+        away.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        away.location = "neighbor_house".to_string();
+        away.advance_minutes(60);
+        assert_eq!(away.night_away_minutes, 60);
+
+        let mut home = session(85);
+        home.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        home.player.vitals.fatigue = 50;
+        home.perform_sleep(60).unwrap();
+        assert_eq!(home.night_away_minutes, 0);
+    }
+
+    #[test]
+    fn returning_home_before_sunrise_keeps_the_nights_absence() {
+        let mut s = session(93);
+        s.location = "neighbor_house".to_string();
+        s.clock = GameDateTime::new(2007, 3, 2, 6, 30).unwrap();
+        s.night_away_minutes = 400;
+        s.travel("home").unwrap();
+        // 일출(06:45) 전에 돌아와도 그 밤의 부재는 정산에 그대로 들어간다.
+        assert!(s.clock < GameDateTime::new(2007, 3, 2, 6, 45).unwrap());
+        assert!(s.night_away_minutes > 400);
+        let remaining = 6 * 60 + 45 - s.clock.minute_of_day();
+        s.advance_minutes(remaining);
+        assert_eq!(s.clock, GameDateTime::new(2007, 3, 2, 6, 45).unwrap());
+        assert_eq!(s.night_away_minutes, 0);
+    }
+
+    #[test]
+    fn theft_roll_matches_replicated_rng_for_zero_half_and_full_absence() {
+        for (seed, absence) in [(90u64, 0u32), (90, 377), (90, 754), (91, 754), (92, 377)] {
+            let mut s = session(seed);
+            s.clock = GameDateTime::new(2007, 3, 2, 6, 44).unwrap();
+            s.night_away_minutes = absence;
+            s.storage_items = vec![
+                crate::item::ItemInstance {
+                    uid: 101,
+                    item_id: "wool_cap".to_string(),
+                    durability: 0,
+                },
+                crate::item::ItemInstance {
+                    uid: 102,
+                    item_id: "wool_cap".to_string(),
+                    durability: 0,
+                },
+            ];
+            s.stored_cash_krw = 10_000;
+            let dawn = GameDateTime::new(2007, 3, 2, 6, 45).unwrap();
+            assert_eq!(s.solar.preceding_night_length(&dawn), 755);
+            let words_before = s.rng.state().words;
+            let mut replica = CoreRng::from_state(s.rng.state());
+            let success = replica.roll_below(10 * 755) < absence;
+            let take_cash = success && replica.roll_below(2) == 0;
+            let victim = if success && !take_cash {
+                Some([101u64, 102][replica.roll_below(2) as usize])
+            } else {
+                None
+            };
+
+            s.advance_minutes(1);
+
+            assert_eq!(s.clock, dawn, "시드 {seed} 부재 {absence}");
+            assert_eq!(s.night_away_minutes, 0);
+            if absence == 0 {
+                assert!(!success);
+                assert_eq!(s.rng.state().words, words_before);
+                assert_eq!(s.storage_items.len(), 2);
+                assert_eq!(s.stored_cash_krw, 10_000);
+                continue;
+            }
+            if take_cash {
+                assert_eq!(s.stored_cash_krw, 8_000, "시드 {seed} 부재 {absence}");
+                assert_eq!(s.storage_items.len(), 2);
+                assert!(
+                    s.latest_events
+                        .iter()
+                        .any(|entry| entry.text.contains("2,000원"))
+                );
+            } else if let Some(uid) = victim {
+                assert_eq!(s.storage_items.len(), 1, "시드 {seed} 부재 {absence}");
+                assert!(!s.storage_items.iter().any(|row| row.uid == uid));
+                assert_eq!(s.stored_cash_krw, 10_000);
+            } else {
+                assert!(!success);
+                assert_eq!(s.storage_items.len(), 2);
+                assert_eq!(s.stored_cash_krw, 10_000);
+            }
+        }
+    }
+
+    #[test]
+    fn theft_protects_the_last_item_small_cash_and_everything_carried() {
+        // 마지막 한 개와 4원은 주사위도 굴리지 않고 지킨다.
+        for seed in 0..8u64 {
+            let mut s = session(100 + seed);
+            s.clock = GameDateTime::new(2007, 3, 2, 6, 44).unwrap();
+            s.night_away_minutes = 754;
+            s.storage_items = vec![crate::item::ItemInstance {
+                uid: 101,
+                item_id: "wool_cap".to_string(),
+                durability: 0,
+            }];
+            s.stored_cash_krw = 4;
+            let words = s.rng.state().words;
+            s.advance_minutes(1);
+            assert_eq!(s.rng.state().words, words, "시드 {seed}는 건너뛰어야 한다");
+            assert_eq!(s.storage_items.len(), 1);
+            assert_eq!(s.stored_cash_krw, 4);
+            assert_eq!(s.night_away_minutes, 0);
+        }
+
+        // 실제로 털려도 몸에 지닌 것과 지갑은 그대로다.
+        let mut saw_loss = false;
+        for seed in 0..500u64 {
+            let mut s = session(1000 + seed);
+            s.clock = GameDateTime::new(2007, 3, 2, 6, 44).unwrap();
+            s.night_away_minutes = 754;
+            s.storage_items = vec![
+                crate::item::ItemInstance {
+                    uid: 101,
+                    item_id: "wool_cap".to_string(),
+                    durability: 0,
+                },
+                crate::item::ItemInstance {
+                    uid: 102,
+                    item_id: "wool_cap".to_string(),
+                    durability: 0,
+                },
+            ];
+            s.stored_cash_krw = 10_000;
+            let carried = s.player.inventory.carried().to_vec();
+            let equipped: Vec<_> = ITEM_SLOTS
+                .iter()
+                .map(|slot| s.player.inventory.equipped(*slot).cloned())
+                .collect();
+            let wallet = s.player.money_krw;
+            s.advance_minutes(1);
+            let lost_item = s.storage_items.len() == 1;
+            let lost_cash = s.stored_cash_krw == 8_000;
+            assert!(!(lost_item && lost_cash), "한 번에 한 가지만 잃는다");
+            if lost_item || lost_cash {
+                saw_loss = true;
+                assert_eq!(s.player.inventory.carried(), carried.as_slice());
+                for (slot, before) in ITEM_SLOTS.iter().zip(equipped.iter()) {
+                    assert_eq!(s.player.inventory.equipped(*slot), before.as_ref());
+                }
+                assert_eq!(s.player.money_krw, wallet);
+                if lost_cash {
+                    assert_eq!(s.storage_items.len(), 2);
+                } else {
+                    assert_eq!(s.stored_cash_krw, 10_000);
+                }
+            }
+        }
+        assert!(saw_loss, "500개 시드 중 한 번은 털려야 한다");
+    }
+
+    #[test]
+    fn theft_is_skipped_without_rng_when_home_has_no_storage() {
+        // 보관함 없는 세계(MINI)에서는 밤을 새워도 주사위를 굴리지 않는다.
+        let mut s = mini_session(55);
+        s.clock = GameDateTime::new(2007, 3, 1, 5, 59).unwrap();
+        s.minutes_until_weather_change = 10_000;
+        s.night_away_minutes = 300;
+        let words = s.rng.state().words;
+        s.advance_minutes(2);
+        assert_eq!(s.clock, GameDateTime::new(2007, 3, 1, 6, 1).unwrap());
+        assert_eq!(s.rng.state().words, words);
+    }
+
+    #[test]
+    fn storing_and_taking_at_sunrise_settle_on_post_transfer_counts() {
+        // 넣기: 1개 → 2개가 되어 도둑맞을 수 있다.
+        let mut saw_theft = false;
+        for seed in 0..500u64 {
+            let mut s = session(2000 + seed);
+            s.clock = GameDateTime::new(2007, 3, 2, 6, 44).unwrap();
+            s.night_away_minutes = 754;
+            s.storage_items = vec![crate::item::ItemInstance {
+                uid: 101,
+                item_id: "wool_cap".to_string(),
+                durability: 0,
+            }];
+            let cap = s
+                .player
+                .inventory
+                .carried()
+                .iter()
+                .find(|row| row.item_id == "wool_cap")
+                .unwrap()
+                .uid;
+            s.store_item(cap).unwrap();
+            assert_eq!(s.clock, GameDateTime::new(2007, 3, 2, 6, 45).unwrap());
+            assert_eq!(s.night_away_minutes, 0);
+            if s.storage_items.len() == 1 {
+                saw_theft = true;
+                let kept = s.storage_items[0].uid;
+                assert!(kept == 101 || kept == cap, "옮긴 뒤 둘 중 하나가 남는다");
+                assert!(s.player.inventory.carried_instance(cap).is_none());
+                break;
+            }
+            assert_eq!(s.storage_items.len(), 2);
+        }
+        assert!(saw_theft, "넣기로 2개가 되면 털리는 시드가 있어야 한다");
+
+        // 꺼내기: 2개 → 1개가 되면 마지막 한 개라 지켜진다.
+        for seed in 0..8u64 {
+            let mut s = session(3000 + seed);
+            s.clock = GameDateTime::new(2007, 3, 2, 6, 44).unwrap();
+            s.night_away_minutes = 754;
+            s.storage_items = vec![
+                crate::item::ItemInstance {
+                    uid: 101,
+                    item_id: "wool_cap".to_string(),
+                    durability: 0,
+                },
+                crate::item::ItemInstance {
+                    uid: 102,
+                    item_id: "wool_cap".to_string(),
+                    durability: 0,
+                },
+            ];
+            let words = s.rng.state().words;
+            s.take_item(101).unwrap();
+            assert_eq!(s.rng.state().words, words, "지키면 주사위를 굴리지 않는다");
+            assert_eq!(s.storage_items.len(), 1);
+            assert_eq!(s.storage_items[0].uid, 102);
+            assert!(s.player.inventory.carried_instance(101).is_some());
+        }
+    }
+
+    #[test]
+    fn cash_transfers_at_sunrise_settle_on_post_transfer_balances() {
+        // 넣기: 0원 → 5,000원이 되어 1,000원을 잃을 수 있다.
+        let mut saw_theft = false;
+        for seed in 0..500u64 {
+            let mut s = session(4000 + seed);
+            s.clock = GameDateTime::new(2007, 3, 2, 6, 44).unwrap();
+            s.night_away_minutes = 754;
+            let wallet_before = s.player.money_krw;
+            s.stash_cash(5_000).unwrap();
+            let wallet = s.player.money_krw;
+            let stored = s.stored_cash_krw;
+            if stored == 4_000 {
+                saw_theft = true;
+                assert_eq!(wallet + stored + 1_000, wallet_before);
+                assert!(
+                    s.latest_events
+                        .iter()
+                        .any(|entry| entry.text.contains("1,000원"))
+                );
+                break;
+            }
+            assert_eq!(stored, 5_000, "시드 {seed}는 무사해야 한다");
+            assert_eq!(wallet + stored, wallet_before);
+        }
+        assert!(saw_theft, "넣기로 5,000원이 되면 털리는 시드가 있어야 한다");
+
+        // 찾기: 10,000원 → 5,000원이 되어 1,000원을 잃을 수 있다.
+        let mut saw_withdraw_theft = false;
+        for seed in 0..500u64 {
+            let mut s = session(5000 + seed);
+            s.clock = GameDateTime::new(2007, 3, 2, 6, 44).unwrap();
+            s.night_away_minutes = 754;
+            s.stored_cash_krw = 10_000;
+            let wallet_before = s.player.money_krw;
+            s.withdraw_cash(5_000).unwrap();
+            let wallet = s.player.money_krw;
+            let stored = s.stored_cash_krw;
+            if stored == 4_000 {
+                saw_withdraw_theft = true;
+                assert_eq!(wallet + stored + 1_000, wallet_before + 10_000);
+                break;
+            }
+            assert_eq!(stored, 5_000, "시드 {seed}는 무사해야 한다");
+            assert_eq!(wallet + stored, wallet_before + 10_000);
+        }
+        assert!(
+            saw_withdraw_theft,
+            "찾은 뒤 잔액에서도 털리는 시드가 있어야 한다"
+        );
     }
 }

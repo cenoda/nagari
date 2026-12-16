@@ -366,6 +366,20 @@ fn perform_travel(
     })
 }
 
+/// 잠자기.
+#[tauri::command]
+fn perform_sleep(state: tauri::State<'_, AppState>, minutes: u32) -> Result<CommandResult, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    let view = session
+        .perform_sleep(minutes)
+        .map_err(|error| error.to_string())?;
+    let autosave_error = try_autosave(&state.save_dir, &session);
+    Ok(CommandResult {
+        view,
+        autosave_error,
+    })
+}
+
 /// 행동 실행.
 #[tauri::command]
 fn perform_action(
@@ -452,6 +466,7 @@ pub fn run() {
             leave_hospital,
             perform_travel,
             perform_action,
+            perform_sleep,
             equip_item,
             unequip_item,
             store_item,

@@ -10,6 +10,7 @@ pub mod player;
 pub mod rng;
 pub mod save;
 pub mod session;
+pub mod solar;
 pub mod time;
 pub mod weather;
 pub mod world;
@@ -22,8 +23,9 @@ pub use rng::RngState;
 pub use save::{SAVE_FORMAT, SAVE_VERSION, SaveError, SaveFile, SaveState, SaveSummary};
 pub use session::{
     ActionView, ChangeTone, ChangeView, DEFAULT_SEED, ExitView, GameSession, GameStatus, GameView,
-    ItemView, SessionError, SlotView, StorageView, StoredItemView, VitalView,
+    ItemView, SessionError, SleepOptionView, SlotView, StorageView, StoredItemView, VitalView,
 };
+pub use solar::{SolarTerm, SolarTerms};
 pub use time::{GameDateTime, Season};
 pub use weather::{Weather, WeatherKind};
 pub use world::{MapPosition, StorageDef, World};

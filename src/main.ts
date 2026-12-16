@@ -13,6 +13,7 @@ import type {
   LogView,
   SaveSlotEntry,
   SaveSlotId,
+  SleepOptionView,
   SlotView,
   StorageView,
   StoredItemView,
@@ -31,6 +32,7 @@ const app = requireElement<HTMLDivElement>("app");
 const ui = {
   date: requireElement<HTMLSpanElement>("status-date"),
   time: requireElement<HTMLSpanElement>("status-time"),
+  daylight: requireElement<HTMLSpanElement>("status-daylight"),
   weather: requireElement<HTMLSpanElement>("status-weather"),
   money: requireElement<HTMLSpanElement>("status-money"),
   openMap: requireElement<HTMLButtonElement>("open-map-button"),
@@ -59,6 +61,9 @@ const ui = {
   latestChanges: requireElement<HTMLParagraphElement>("latest-changes"),
   actionsHeading: requireElement<HTMLHeadingElement>("actions-heading"),
   actions: requireElement<HTMLOListElement>("actions"),
+  sleepOverlay: requireElement<HTMLDivElement>("sleep-overlay"),
+  sleepOptions: requireElement<HTMLDivElement>("sleep-options"),
+  closeSleep: requireElement<HTMLButtonElement>("close-sleep-button"),
   exitsHeading: requireElement<HTMLHeadingElement>("exits-heading"),
   exits: requireElement<HTMLOListElement>("exits"),
   choicesEmpty: requireElement<HTMLParagraphElement>("choices-empty"),
@@ -95,6 +100,8 @@ let busy = false;
 let choiceButtons: HTMLButtonElement[] = [];
 /** 착용·해제 버튼. 숫자 키를 쓰지 않는다. */
 let inventoryButtons: HTMLButtonElement[] = [];
+/** 수면 버튼. 숫자 키를 쓰지 않는다. */
+let sleepButtons: HTMLButtonElement[] = [];
 /** 저장 화면 슬롯 버튼. */
 let saveButtons: HTMLButtonElement[] = [];
 
@@ -503,6 +510,10 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") {
     return;
   }
+  if (isSleepOpen()) {
+    closeSleepDialog();
+    return;
+  }
   if (isFullMapOpen()) {
     closeFullMap();
     return;
@@ -734,7 +745,8 @@ interface Choice {
   hint: string;
   warning?: string;
   locked?: boolean;
-  run: () => Promise<CommandResult>;
+  run?: () => Promise<CommandResult>;
+  onSelect?: () => void;
 }
 
 function createChoice(choice: Choice): HTMLLIElement {
@@ -757,7 +769,11 @@ function createChoice(choice: Choice): HTMLLIElement {
     button.disabled = true;
   }
   button.addEventListener("click", () => {
-    void runCommand(choice.run);
+    if (choice.onSelect) {
+      choice.onSelect();
+    } else if (choice.run) {
+      void runCommand(choice.run);
+    }
   });
 
   choiceButtons.push(button);
@@ -808,10 +824,63 @@ function exitChoice(exit: ExitView, currentZone: string): Choice {
   };
 }
 
+function isSleepOpen(): boolean {
+  return !ui.sleepOverlay.hidden;
+}
+
+function closeSleepDialog(): void {
+  ui.sleepOverlay.hidden = true;
+}
+
+function openSleepDialog(options: SleepOptionView[]): void {
+  if (busy || options.length === 0) {
+    return;
+  }
+  sleepButtons = [];
+  ui.sleepOptions.replaceChildren(
+    ...options.map((option) => {
+      const button = element("button", "sleep-button", option.label);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        closeSleepDialog();
+        void runCommand(() => invoke<CommandResult>("perform_sleep", { minutes: option.minutes }));
+      });
+      sleepButtons.push(button);
+      return button;
+    }),
+  );
+  ui.sleepOverlay.hidden = false;
+  (sleepButtons[0] ?? ui.closeSleep).focus();
+}
+
+ui.closeSleep.addEventListener("click", closeSleepDialog);
+
+ui.sleepOverlay.addEventListener("click", (event) => {
+  if (event.target === ui.sleepOverlay) {
+    closeSleepDialog();
+  }
+});
+
 function renderChoices(view: GameView): void {
   choiceButtons = [];
 
-  const actionItems = view.actions.map((action) => createChoice(actionChoice(action)));
+  const actionItems: HTMLLIElement[] = [];
+  if (view.sleepOptions.length > 0) {
+    const sleepOptions = view.sleepOptions;
+    actionItems.push(
+      createChoice({
+        label: "잠들기",
+        meta: "시간 선택",
+        hint: "몇 시간 잘지 정한다.",
+        onSelect: () => openSleepDialog(sleepOptions),
+      }),
+    );
+  } else if (isSleepOpen()) {
+    closeSleepDialog();
+  }
+  for (const action of view.actions) {
+    actionItems.push(createChoice(actionChoice(action)));
+  }
   if (view.status === "hospitalized") {
     actionItems.push(
       createChoice({
@@ -846,6 +915,7 @@ function renderStatus(status: GameStatus, label: string): void {
 function render(view: GameView): void {
   ui.time.textContent = view.timeText;
   ui.date.textContent = `${view.dateText} · ${view.seasonLabel}`;
+  ui.daylight.textContent = `${view.daylightLabel} · ${view.sunriseText} · ${view.sunsetText}`;
   ui.weather.textContent = `${view.weather.label} ${view.weather.temperatureC}°C`;
   ui.weather.dataset["kind"] = view.weather.kind;
   ui.money.textContent = `${moneyFormatter.format(view.player.moneyKrw)}원`;
@@ -858,6 +928,10 @@ function render(view: GameView): void {
   renderVitals(view.player.vitals);
   renderEquipment(view.equipped);
   renderMinimap(view);
+  if (isSleepOpen()) {
+    closeSleepDialog();
+    return;
+  }
   if (isFullMapOpen()) {
     renderFullMap(view);
   }
@@ -903,6 +977,9 @@ function setBusy(value: boolean): void {
   for (const button of inventoryButtons) {
     button.disabled = value || button.dataset["locked"] === "true";
   }
+  for (const button of sleepButtons) {
+    button.disabled = value;
+  }
   for (const button of saveButtons) {
     button.disabled = value || button.dataset["locked"] === "true";
   }
@@ -940,7 +1017,8 @@ document.addEventListener("keydown", (event) => {
     event.metaKey ||
     event.repeat ||
     isFullMapOpen() ||
-    isSaveOpen()
+    isSaveOpen() ||
+    isSleepOpen()
   ) {
     return;
   }

@@ -9,6 +9,7 @@
       "description": "바닷바람에 지붕이 조금 삐걱대는 작은 기와집. 마루 끝에는 젖은 고무장화가 가지런히 놓여 있다.",
       "map": { "x": 1, "y": 2 },
       "sheltered": true,
+      "sleep_spot": true,
       "storage": { "name": "집 보관함", "capacity": 20 },
       "connections": [
         { "to": "neighbor_house", "base_minutes": 3, "outdoor": true },
