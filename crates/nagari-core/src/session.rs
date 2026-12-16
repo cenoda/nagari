@@ -839,20 +839,23 @@ impl GameSession {
         self.latest_events.clear();
         self.turn += 1;
         self.advance_minutes(EQUIP_MINUTES);
-        self.player.inventory.remove_carried(uid);
-        if let Some(previous) = self.player.inventory.place_equipped(slot, instance) {
-            self.player.inventory.add_carried_instance(previous);
+        // 입는 1분 사이에 속옷이 해져 바로 이 여벌로 자동으로 갈아입었으면
+        // 이미 가방에 없다. 다시 입히면 물건이 복제되므로 그대로 둔다.
+        if self.player.inventory.remove_carried(uid).is_some() {
+            if let Some(previous) = self.player.inventory.place_equipped(slot, instance) {
+                self.player.inventory.add_carried_instance(previous);
+            }
+            let text = match previous_name {
+                Some(previous) => format!(
+                    "{}을(를) 벗고 {}을(를) {}.",
+                    previous,
+                    def.name,
+                    equip_verb(slot)
+                ),
+                None => format!("{}을(를) {}.", def.name, equip_verb(slot)),
+            };
+            self.push_log(LogKind::Action, text);
         }
-        let text = match previous_name {
-            Some(previous) => format!(
-                "{}을(를) 벗고 {}을(를) {}.",
-                previous,
-                def.name,
-                equip_verb(slot)
-            ),
-            None => format!("{}을(를) {}.", def.name, equip_verb(slot)),
-        };
-        self.push_log(LogKind::Action, text);
         self.check_emergency();
         self.latest_changes = self.build_changes(&before, EQUIP_MINUTES);
         Ok(self.view())
@@ -1732,15 +1735,55 @@ impl GameSession {
         true
     }
 
-    /// 마을회관에 도착했는데 속옷이 하나도 없으면 기본 보급품을 받는다.
+    /// 가방에서 가장 낮은 uid의 속옷을 꺼내 바로 입힌다. 입힐 속옷이 없으면 아무 일도 하지 않는다.
+    ///
+    /// 시간·턴·난수를 쓰지 않으며, 새로 입은 속옷의 내구도 주기를 처음부터 센다.
+    fn wear_carried_underwear(&mut self) -> bool {
+        let target = self
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .filter(|instance| {
+                self.items.get(&instance.item_id).and_then(|def| def.slot)
+                    == Some(ItemSlot::Underwear)
+            })
+            .min_by_key(|instance| instance.uid)
+            .map(|instance| instance.uid);
+        let Some(uid) = target else {
+            return false;
+        };
+        let Some(instance) = self.player.inventory.remove_carried(uid) else {
+            return false;
+        };
+        self.player
+            .inventory
+            .place_equipped(ItemSlot::Underwear, instance);
+        self.underwear_uid = Some(uid);
+        self.underwear_tick = UNDERWEAR_WEAR_MINUTES;
+        true
+    }
+
+    /// 마을회관에 도착했는데 속옷 칸이 비어 있으면 기본 속옷을 바로 입힌다.
     fn supply_hall_underwear(&mut self) {
         if self.location != HALL_SUPPLY_LOCATION || self.items.get(HALL_SUPPLY_ITEM).is_none() {
             return;
         }
-        let items = &self.items;
-        if self.player.inventory.owns_any(|item_id| {
-            items.get(item_id).and_then(|def| def.slot) == Some(ItemSlot::Underwear)
-        }) {
+        if self
+            .player
+            .inventory
+            .equipped(ItemSlot::Underwear)
+            .is_some()
+        {
+            return;
+        }
+
+        // 가방에 있던 속옷이 있으면 새로 주지 않고 그걸 입힌다.
+        if self.wear_carried_underwear() {
+            self.push_log(
+                LogKind::System,
+                "가방에 있던 속옷으로 갈아입었다.".to_string(),
+            );
             return;
         }
 
@@ -1748,20 +1791,15 @@ impl GameSession {
             .items
             .get(HALL_SUPPLY_ITEM)
             .map_or(0, |def| def.initial_durability());
-        let limit = self.player.inventory.carry_limit(&self.items);
-        let carried = u32::try_from(self.player.inventory.carried_len()).unwrap_or(u32::MAX);
-        if carried < limit {
-            self.player
-                .inventory
-                .add_carried(HALL_SUPPLY_ITEM, durability);
-        } else {
-            self.player
-                .inventory
-                .add_worn(ItemSlot::Underwear, HALL_SUPPLY_ITEM, durability);
-        }
+        let uid = self
+            .player
+            .inventory
+            .add_worn(ItemSlot::Underwear, HALL_SUPPLY_ITEM, durability);
+        self.underwear_uid = Some(uid);
+        self.underwear_tick = UNDERWEAR_WEAR_MINUTES;
         self.push_log(
             LogKind::System,
-            "마을회관에서 기본 속옷을 보내 주었다.".to_string(),
+            "마을회관에서 기본 속옷을 받아 갈아입었다.".to_string(),
         );
     }
 
@@ -2010,6 +2048,13 @@ impl GameSession {
                 LogKind::Danger,
                 "입고 있던 속옷이 다 해어져 버렸다.".to_string(),
             );
+            // 여벌이 있으면 그 자리에서 갈아입는다.
+            if self.wear_carried_underwear() {
+                self.push_log(
+                    LogKind::System,
+                    "가방에 있던 여벌 속옷으로 갈아입었다.".to_string(),
+                );
+            }
         }
     }
 
@@ -3338,7 +3383,7 @@ mod tests {
     }
 
     #[test]
-    fn village_hall_supplies_underwear_only_when_none_is_owned() {
+    fn village_hall_wears_supplied_underwear_only_when_none_is_owned() {
         let mut session = session(20);
         session
             .player
@@ -3349,22 +3394,335 @@ mod tests {
         session.advance_minutes(UNDERWEAR_WEAR_MINUTES);
         assert!(!session.player.inventory.owns("cotton_underwear"));
 
-        // 보급 전에는 아무도 주지 않는다.
+        // 보급 전에는 아무도 주지 않는다. 도착하면 가방이 아니라 바로 입는다.
+        let carried_before = session.player.inventory.carried_len();
         session.travel("village_hall").unwrap();
+        let worn = session
+            .player
+            .inventory
+            .equipped(ItemSlot::Underwear)
+            .expect("마을회관에서 받아 바로 입어야 한다");
+        assert_eq!(worn.item_id, HALL_SUPPLY_ITEM);
+        assert_eq!(worn.durability, 100);
+        assert_eq!(session.player.inventory.carried_len(), carried_before);
         assert!(session.player.inventory.owns("cotton_underwear"));
-        assert_eq!(session.player.inventory.carried_len(), 2);
+        assert!(session.log.iter().any(|entry| {
+            entry
+                .text
+                .contains("마을회관에서 기본 속옷을 받아 갈아입었다")
+        }));
+
+        // 이미 입고 있으면 다시 주지 않는다.
+        let before = session.player.inventory.carried_len();
+        let worn_uid = session.player.inventory.equipped_uid(ItemSlot::Underwear);
+        session.travel("home").unwrap();
+        session.travel("village_hall").unwrap();
+        assert_eq!(session.player.inventory.carried_len(), before);
+        assert_eq!(
+            session.player.inventory.equipped_uid(ItemSlot::Underwear),
+            worn_uid
+        );
+    }
+
+    #[test]
+    fn village_hall_wears_supplied_underwear_even_when_bag_is_full() {
+        let mut session = session(24);
+        session.player.inventory.take_equipped(ItemSlot::Underwear);
+        let limit = session.player.inventory.carry_limit(&session.items) as usize;
+        while session.player.inventory.carried_len() < limit {
+            session.player.inventory.add_carried("knit_shirt", 0);
+        }
+        session.location = HALL_SUPPLY_LOCATION.to_string();
+
+        let clock_before = session.clock;
+        let turn_before = session.turn;
+        let rng_before = session.rng.state();
+        session.supply_hall_underwear();
+
+        let worn = session
+            .player
+            .inventory
+            .equipped(ItemSlot::Underwear)
+            .expect("가방이 가득 차도 바로 입어야 한다");
+        assert_eq!(worn.item_id, HALL_SUPPLY_ITEM);
+        assert_eq!(worn.durability, 100);
+        assert_eq!(session.player.inventory.carried_len(), limit);
+        assert_eq!(session.clock, clock_before);
+        assert_eq!(session.turn, turn_before);
+        assert_eq!(session.rng.state(), rng_before);
+        assert!(session.log.iter().any(|entry| {
+            entry
+                .text
+                .contains("마을회관에서 기본 속옷을 받아 갈아입었다")
+        }));
+    }
+
+    #[test]
+    fn village_hall_wears_carried_underwear_by_lowest_uid_without_supplying() {
+        let mut session = session(25);
+        let mut worn = session
+            .player
+            .inventory
+            .take_equipped(ItemSlot::Underwear)
+            .unwrap();
+        let low_uid = worn.uid;
+        worn.durability = 37;
+        session.player.inventory.add_carried_instance(worn);
+        let high_uid = session.player.inventory.add_carried("cotton_underwear", 80);
+        assert!(low_uid < high_uid);
+        session.underwear_uid = None;
+        session.location = HALL_SUPPLY_LOCATION.to_string();
+
+        session.supply_hall_underwear();
+
+        let equipped = session
+            .player
+            .inventory
+            .equipped(ItemSlot::Underwear)
+            .expect("가방에 있던 속옷을 입어야 한다");
+        assert_eq!(equipped.uid, low_uid);
+        assert_eq!(equipped.durability, 37);
+        let carried_uids: Vec<u64> = session
+            .player
+            .inventory
+            .carried()
+            .iter()
+            .filter(|instance| instance.item_id == "cotton_underwear")
+            .map(|instance| instance.uid)
+            .collect();
+        assert_eq!(carried_uids, vec![high_uid]);
         assert!(
             session
                 .log
                 .iter()
-                .any(|entry| entry.text.contains("기본 속옷"))
+                .any(|entry| entry.text.contains("가방에 있던 속옷으로 갈아입었다"))
+        );
+    }
+
+    #[test]
+    fn village_hall_does_not_supply_or_swap_while_underwear_is_worn() {
+        let mut session = session(26);
+        let worn_uid = session
+            .player
+            .inventory
+            .equipped_uid(ItemSlot::Underwear)
+            .unwrap();
+        let spare_uid = session.player.inventory.add_carried("cotton_underwear", 55);
+        session.location = HALL_SUPPLY_LOCATION.to_string();
+
+        session.supply_hall_underwear();
+
+        assert_eq!(
+            session.player.inventory.equipped_uid(ItemSlot::Underwear),
+            Some(worn_uid)
+        );
+        assert_eq!(session.player.inventory.carried_len(), 2);
+        assert!(
+            session
+                .player
+                .inventory
+                .carried()
+                .iter()
+                .any(|instance| instance.uid == spare_uid)
+        );
+        assert!(
+            !session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("마을회관에서 기본 속옷"))
+        );
+    }
+
+    #[test]
+    fn worn_out_underwear_is_replaced_by_spare_from_bag_immediately() {
+        let mut session = session(27);
+        let low_uid = session.player.inventory.add_carried("cotton_underwear", 20);
+        let high_uid = session.player.inventory.add_carried("cotton_underwear", 60);
+        assert!(low_uid < high_uid);
+        session
+            .player
+            .inventory
+            .equipped_mut(ItemSlot::Underwear)
+            .unwrap()
+            .durability = 1;
+
+        let turn_before = session.turn;
+        let rng_before = session.rng.state();
+        for _ in 0..UNDERWEAR_WEAR_MINUTES {
+            session.tick_underwear();
+        }
+        assert_eq!(session.turn, turn_before);
+        assert_eq!(session.rng.state(), rng_before);
+
+        let equipped = session
+            .player
+            .inventory
+            .equipped(ItemSlot::Underwear)
+            .expect("여벌이 있으면 그 자리에서 갈아입어야 한다");
+        assert_eq!(equipped.uid, low_uid);
+        assert_eq!(equipped.durability, 20);
+        assert!(
+            session
+                .player
+                .inventory
+                .carried()
+                .iter()
+                .any(|instance| instance.uid == high_uid)
+        );
+        assert!(
+            session
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("여벌 속옷으로 갈아입었다"))
         );
 
-        // 한 벌 더 있을 때는 다시 주지 않는다.
-        let before = session.player.inventory.carried_len();
-        session.travel("home").unwrap();
-        session.travel("village_hall").unwrap();
-        assert_eq!(session.player.inventory.carried_len(), before);
+        // 새로 입은 속옷은 주기를 처음부터 센다.
+        session.advance_minutes(UNDERWEAR_WEAR_MINUTES - 1);
+        assert_eq!(
+            session
+                .player
+                .inventory
+                .equipped(ItemSlot::Underwear)
+                .unwrap()
+                .durability,
+            20
+        );
+        session.advance_minutes(1);
+        assert_eq!(
+            session
+                .player
+                .inventory
+                .equipped(ItemSlot::Underwear)
+                .unwrap()
+                .durability,
+            19
+        );
+    }
+
+    #[test]
+    fn equipping_spare_as_worn_underwear_wears_out_does_not_duplicate_it() {
+        let content = content();
+        let mut session = GameSession::new(content.clone(), 30);
+        let spare_uid = session.player.inventory.add_carried("cotton_underwear", 80);
+        session
+            .player
+            .inventory
+            .equipped_mut(ItemSlot::Underwear)
+            .unwrap()
+            .durability = 1;
+        session.underwear_tick = 1;
+
+        session.equip(spare_uid).unwrap();
+
+        assert_eq!(
+            session.player.inventory.equipped_uid(ItemSlot::Underwear),
+            Some(spare_uid)
+        );
+        assert!(
+            session
+                .player
+                .inventory
+                .carried_instance(spare_uid)
+                .is_none()
+        );
+        // 물건 번호가 겹치면 세이브를 불러올 수 없다.
+        let json = session.to_save(1).to_json().unwrap();
+        let parsed = crate::save::SaveFile::from_json(&json).unwrap();
+        assert!(GameSession::from_save(content, parsed).is_ok());
+    }
+
+    #[test]
+    fn old_save_with_empty_underwear_slot_wears_carried_underwear_at_hall() {
+        let content = content();
+        let mut session = GameSession::new(content.clone(), 28);
+        let mut worn = session
+            .player
+            .inventory
+            .take_equipped(ItemSlot::Underwear)
+            .unwrap();
+        let low_uid = worn.uid;
+        worn.durability = 37;
+        session.player.inventory.add_carried_instance(worn);
+        let high_uid = session.player.inventory.add_carried("cotton_underwear", 80);
+        session.underwear_uid = None;
+        session.underwear_tick = UNDERWEAR_WEAR_MINUTES;
+
+        let json = session.to_save(1234).to_json().unwrap();
+        let parsed = crate::save::SaveFile::from_json(&json).unwrap();
+        assert_eq!(parsed.version, crate::save::SAVE_VERSION);
+        assert_eq!(parsed.version, 1);
+        let mut loaded = GameSession::from_save(content, parsed).unwrap();
+        let carried_before = loaded.player.inventory.carried_len();
+
+        loaded.travel("village_hall").unwrap();
+
+        let equipped = loaded
+            .player
+            .inventory
+            .equipped(ItemSlot::Underwear)
+            .expect("예전 세이브의 가방 속옷을 입어야 한다");
+        assert_eq!(equipped.uid, low_uid);
+        assert_eq!(equipped.durability, 37);
+        assert_eq!(loaded.player.inventory.carried_len(), carried_before - 1);
+        assert!(
+            loaded
+                .player
+                .inventory
+                .carried()
+                .iter()
+                .any(|instance| instance.uid == high_uid)
+        );
+        assert!(
+            loaded
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("가방에 있던 속옷으로 갈아입었다"))
+        );
+    }
+
+    #[test]
+    fn auto_worn_underwear_round_trips_and_continues_wear_cycle() {
+        let content = content();
+        let mut session = GameSession::new(content.clone(), 29);
+        session.player.inventory.take_equipped(ItemSlot::Underwear);
+        session.location = HALL_SUPPLY_LOCATION.to_string();
+        session.supply_hall_underwear();
+        assert!(
+            session
+                .player
+                .inventory
+                .equipped(ItemSlot::Underwear)
+                .is_some()
+        );
+
+        session.advance_minutes(UNDERWEAR_WEAR_MINUTES - 5);
+        let json = session.to_save(4321).to_json().unwrap();
+        let parsed = crate::save::SaveFile::from_json(&json).unwrap();
+        assert_eq!(parsed.version, 1);
+        let mut loaded = GameSession::from_save(content, parsed).unwrap();
+        assert_eq!(loaded.view(), session.view());
+
+        session.advance_minutes(5);
+        loaded.advance_minutes(5);
+        assert_eq!(loaded.view(), session.view());
+        assert_eq!(
+            session
+                .player
+                .inventory
+                .equipped(ItemSlot::Underwear)
+                .unwrap()
+                .durability,
+            99
+        );
+        assert_eq!(
+            loaded
+                .player
+                .inventory
+                .equipped(ItemSlot::Underwear)
+                .unwrap()
+                .durability,
+            99
+        );
     }
 
     #[test]
