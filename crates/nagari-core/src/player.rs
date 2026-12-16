@@ -4,8 +4,26 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::action::{HUNGER_PENALTY_THRESHOLD, LOW_HEALTH_THRESHOLD, PAIN_PENALTY_THRESHOLD};
+use crate::action::{HUNGER_PENALTY_THRESHOLD, LOW_HEALTH_THRESHOLD};
+use crate::balance::GrowthBalance;
 use crate::item::Inventory;
+
+/// 스트레스 성공 확률 불이익이 시작되는 값(주의).
+pub const STRESS_CAUTION_THRESHOLD: i32 = 60;
+/// 스트레스 불이익이 커지고 잠드는 시간이 늘어나는 값(위험).
+pub const STRESS_DANGER_THRESHOLD: i32 = 80;
+/// 고통 성공 확률 불이익이 시작되는 값(주의).
+pub const PAIN_CAUTION_THRESHOLD: i32 = 30;
+/// 고통 불이익이 커지는 값(위험).
+pub const PAIN_DANGER_THRESHOLD: i32 = 60;
+/// 체온 불이익·체력 감소가 시작되는 추위 경계(미만).
+pub const TEMPERATURE_DANGER_LOW: i32 = 20;
+/// 체온 불이익이 시작되는 추위 경계(미만).
+pub const TEMPERATURE_CAUTION_LOW: i32 = 40;
+/// 체온 불이익이 시작되는 더위 경계(초과).
+pub const TEMPERATURE_CAUTION_HIGH: i32 = 60;
+/// 체온 불이익·체력 감소가 시작되는 더위 경계(초과).
+pub const TEMPERATURE_DANGER_HIGH: i32 = 80;
 
 /// 스탯 하한.
 pub const VITAL_MIN: i32 = 0;
@@ -105,22 +123,22 @@ impl VitalKind {
                 }
             }
             VitalKind::Temperature => {
-                if v < 20 {
+                if v < TEMPERATURE_DANGER_LOW {
                     ("몹시 추움", Danger)
-                } else if v < 40 {
+                } else if v < TEMPERATURE_CAUTION_LOW {
                     ("추움", Caution)
-                } else if v <= 60 {
+                } else if v <= TEMPERATURE_CAUTION_HIGH {
                     ("정상", Fine)
-                } else if v <= 80 {
+                } else if v <= TEMPERATURE_DANGER_HIGH {
                     ("더움", Caution)
                 } else {
                     ("몹시 더움", Danger)
                 }
             }
             VitalKind::Stress => {
-                if v >= 80 {
+                if v >= STRESS_DANGER_THRESHOLD {
                     ("한계", Danger)
-                } else if v >= 60 {
+                } else if v >= STRESS_CAUTION_THRESHOLD {
                     ("높음", Caution)
                 } else if v >= 30 {
                     ("보통", Fine)
@@ -129,9 +147,9 @@ impl VitalKind {
                 }
             }
             VitalKind::Pain => {
-                if v >= PAIN_PENALTY_THRESHOLD {
+                if v >= PAIN_DANGER_THRESHOLD {
                     ("극심", Danger)
-                } else if v >= 30 {
+                } else if v >= PAIN_CAUTION_THRESHOLD {
                     ("꽤 아픔", Caution)
                 } else if v > 0 {
                     ("약간", Fine)
@@ -211,8 +229,14 @@ pub struct Player {
     pub vitals: Vitals,
     /// 근육량.
     pub muscle: i32,
+    /// 다음 근육량 1을 향해 쌓인 경험치. 옛 세이브에는 없어 0으로 둔다.
+    #[serde(default)]
+    pub muscle_xp: i32,
     /// 기술 수치. 예: `fishing`, `farming`, `repair`, `nursing`
     pub skills: BTreeMap<String, i32>,
+    /// 기술별로 다음 1을 향해 쌓인 경험치. 옛 세이브에는 없어 비어 있다.
+    #[serde(default)]
+    pub skill_xp: BTreeMap<String, i32>,
     /// 특성 목록.
     pub traits: Vec<String>,
     /// 들고 있는 물건과 착용한 물건.
@@ -232,7 +256,9 @@ impl Player {
             money_krw: 30_000,
             vitals: Vitals::starter(),
             muscle: 30,
+            muscle_xp: 0,
             skills,
+            skill_xp: BTreeMap::new(),
             traits: vec!["islander".to_string(), "sea_legs".to_string()],
             inventory: Inventory::default(),
         }
@@ -247,6 +273,63 @@ impl Player {
     pub fn has_trait(&self, id: &str) -> bool {
         self.traits.iter().any(|trait_id| trait_id == id)
     }
+
+    /// 경험치를 근육량에 반영한다. 100을 넘기지 않는다.
+    pub fn gain_muscle_xp(&mut self, xp: i32, growth: &GrowthBalance) {
+        if xp <= 0 || self.muscle >= VITAL_MAX {
+            return;
+        }
+        self.muscle_xp += xp;
+        while self.muscle < VITAL_MAX {
+            let need = xp_required(
+                self.muscle,
+                growth.muscle_base_xp,
+                growth.muscle_levels_per_step,
+            );
+            if self.muscle_xp < need {
+                break;
+            }
+            self.muscle_xp -= need;
+            self.muscle += 1;
+        }
+        if self.muscle >= VITAL_MAX {
+            self.muscle_xp = 0;
+        }
+    }
+
+    /// 경험치를 기술에 반영한다. 상한에 닿으면 더 오르지 않는다.
+    /// 예전 세이브에서 이미 상한을 넘긴 값은 그대로 둔다.
+    pub fn gain_skill_xp(&mut self, id: &str, xp: i32, growth: &GrowthBalance) {
+        if xp <= 0 {
+            return;
+        }
+        let cap = growth.skill_cap;
+        let mut level = self.skill(id);
+        if level >= cap {
+            return;
+        }
+        let entry = self.skill_xp.entry(id.to_string()).or_insert(0);
+        *entry += xp;
+        while level < cap {
+            let need = xp_required(level, growth.skill_base_xp, growth.skill_levels_per_step);
+            let accumulated = self.skill_xp.get(id).copied().unwrap_or(0);
+            if accumulated < need {
+                break;
+            }
+            self.skill_xp.insert(id.to_string(), accumulated - need);
+            level += 1;
+            self.skills.insert(id.to_string(), level);
+        }
+        if level >= cap {
+            self.skill_xp.insert(id.to_string(), 0);
+        }
+    }
+}
+
+/// 현재 단계에서 다음 1을 올리는 데 필요한 경험치.
+/// 높을수록 `base_xp + level / levels_per_step`만큼 더 든다.
+pub fn xp_required(level: i32, base_xp: i32, levels_per_step: i32) -> i32 {
+    base_xp + level / levels_per_step.max(1)
 }
 
 #[cfg(test)]
@@ -326,6 +409,31 @@ mod tests {
             level(VitalKind::Pain, PAIN_PENALTY_THRESHOLD - 1),
             VitalLevel::Caution
         );
+        assert_eq!(PAIN_PENALTY_THRESHOLD, PAIN_DANGER_THRESHOLD);
+        assert_eq!(
+            level(VitalKind::Pain, PAIN_CAUTION_THRESHOLD),
+            VitalLevel::Caution
+        );
+        assert_eq!(
+            level(VitalKind::Pain, PAIN_CAUTION_THRESHOLD - 1),
+            VitalLevel::Fine
+        );
+        assert_eq!(
+            level(VitalKind::Stress, STRESS_DANGER_THRESHOLD),
+            VitalLevel::Danger
+        );
+        assert_eq!(
+            level(VitalKind::Stress, STRESS_DANGER_THRESHOLD - 1),
+            VitalLevel::Caution
+        );
+        assert_eq!(
+            level(VitalKind::Stress, STRESS_CAUTION_THRESHOLD),
+            VitalLevel::Caution
+        );
+        assert_eq!(
+            level(VitalKind::Stress, STRESS_CAUTION_THRESHOLD - 1),
+            VitalLevel::Fine
+        );
     }
 
     #[test]
@@ -347,10 +455,50 @@ mod tests {
 
     #[test]
     fn temperature_condition_is_symmetric_around_comfort() {
-        assert_eq!(VitalKind::Temperature.condition(50).1, VitalLevel::Fine);
-        assert_eq!(VitalKind::Temperature.condition(30).1, VitalLevel::Caution);
-        assert_eq!(VitalKind::Temperature.condition(70).1, VitalLevel::Caution);
-        assert_eq!(VitalKind::Temperature.condition(10).1, VitalLevel::Danger);
-        assert_eq!(VitalKind::Temperature.condition(90).1, VitalLevel::Danger);
+        let level = |value: i32| VitalKind::Temperature.condition(value).1;
+        assert_eq!(level(50), VitalLevel::Fine);
+        assert_eq!(level(TEMPERATURE_CAUTION_LOW), VitalLevel::Fine);
+        assert_eq!(level(TEMPERATURE_CAUTION_LOW - 1), VitalLevel::Caution);
+        assert_eq!(level(TEMPERATURE_CAUTION_HIGH), VitalLevel::Fine);
+        assert_eq!(level(TEMPERATURE_CAUTION_HIGH + 1), VitalLevel::Caution);
+        assert_eq!(level(TEMPERATURE_DANGER_LOW), VitalLevel::Caution);
+        assert_eq!(level(TEMPERATURE_DANGER_LOW - 1), VitalLevel::Danger);
+        assert_eq!(level(TEMPERATURE_DANGER_HIGH), VitalLevel::Caution);
+        assert_eq!(level(TEMPERATURE_DANGER_HIGH + 1), VitalLevel::Danger);
+    }
+
+    #[test]
+    fn growth_needs_more_xp_at_higher_levels_and_stops_at_the_cap() {
+        let growth = GrowthBalance {
+            skill_cap: 20,
+            muscle_base_xp: 2,
+            muscle_levels_per_step: 10,
+            skill_base_xp: 2,
+            skill_levels_per_step: 10,
+        };
+        assert_eq!(xp_required(0, 2, 10), 2);
+        assert_eq!(xp_required(10, 2, 10), 3);
+        assert_eq!(xp_required(20, 2, 10), 4);
+
+        let mut player = Player::starter();
+        player.muscle = 0;
+        player.muscle_xp = 0;
+        player.gain_muscle_xp(1, &growth);
+        assert_eq!(player.muscle, 0, "경험치가 모자라면 오르지 않는다");
+        player.gain_muscle_xp(1, &growth);
+        assert_eq!(player.muscle, 1);
+        assert_eq!(player.muscle_xp, 0);
+
+        player.skills.insert("fishing".to_string(), 19);
+        player.skill_xp.clear();
+        player.gain_skill_xp("fishing", 100, &growth);
+        assert_eq!(player.skill("fishing"), 20);
+        assert_eq!(player.skill_xp.get("fishing"), Some(&0));
+
+        // 예전 세이브에서 상한을 넘긴 값은 깎지 않고, 더 오르지도 않는다.
+        player.skills.insert("fishing".to_string(), 25);
+        player.gain_skill_xp("fishing", 100, &growth);
+        assert_eq!(player.skill("fishing"), 25);
+        assert_eq!(player.skill_xp.get("fishing"), Some(&0));
     }
 }

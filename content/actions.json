@@ -50,13 +50,16 @@
       "outdoor": true,
       "base_minutes": 50,
       "base_success_chance": 70,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "cooldown_days": 3,
       "chance_modifiers": [
         { "source": "skill:farming", "per_point": 3 },
         { "source": "trait:islander", "per_point": 5 }
       ],
       "success": {
         "message": "그물을 가지런히 걷었다. 이웃이 고맙다며 수고비를 쥐여 준다.",
-        "money_krw": 8000,
+        "money_krw": 5000,
         "muscle": 1,
         "stress": 2
       },
@@ -97,12 +100,15 @@
       "outdoor": false,
       "base_minutes": 55,
       "base_success_chance": 30,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "cooldown_days": 2,
       "chance_modifiers": [
         { "source": "muscle", "per_point": 1 }
       ],
       "success": {
         "message": "가마니를 다 옮겼다. 창고 주인이 품삯을 건넨다.",
-        "money_krw": 7000,
+        "money_krw": 6000,
         "muscle": 2,
         "pain": 2
       },
@@ -185,13 +191,16 @@
       "outdoor": true,
       "base_minutes": 90,
       "base_success_chance": 55,
+      "opens_at_hour": 6,
+      "closes_at_hour": 18,
+      "cooldown_days": 1,
       "chance_modifiers": [
         { "source": "skill:fishing", "per_point": 3 },
         { "source": "trait:sea_legs", "per_point": 5 }
       ],
       "success": {
         "message": "그물을 가지런히 접었다. 선주가 품삯을 세어 준다.",
-        "money_krw": 12000,
+        "money_krw": 9700,
         "muscle": 1,
         "stress": 2
       },
@@ -209,12 +218,15 @@
       "outdoor": true,
       "base_minutes": 120,
       "base_success_chance": 20,
+      "opens_at_hour": 5,
+      "closes_at_hour": 12,
+      "cooldown_days": 1,
       "chance_modifiers": [
         { "source": "muscle", "per_point": 1 }
       ],
       "success": {
         "message": "상자를 다 옮기고 얼음을 채웠다. 어깨가 뻐근하지만 품삯은 두둑하다.",
-        "money_krw": 15000,
+        "money_krw": 11000,
         "muscle": 2,
         "pain": 3,
         "hunger": 5
@@ -233,13 +245,16 @@
       "outdoor": false,
       "base_minutes": 100,
       "base_success_chance": 50,
+      "opens_at_hour": 8,
+      "closes_at_hour": 18,
+      "cooldown_days": 2,
       "chance_modifiers": [
         { "source": "skill:repair", "per_point": 4 },
         { "source": "trait:islander", "per_point": 5 }
       ],
       "success": {
         "message": "판재를 맞춰 붙였다. 수리소 주인이 다음 일감도 맡긴다.",
-        "money_krw": 13000,
+        "money_krw": 11500,
         "muscle": 1,
         "stress": 2
       },
@@ -255,17 +270,17 @@
       "location_id": "breakwater",
       "description": "테트라포드 끝에 자리를 잡고 낚싯대를 드리운다.",
       "outdoor": true,
-      "base_minutes": 150,
-      "base_success_chance": 40,
+      "base_minutes": 120,
+      "base_success_chance": 45,
       "chance_modifiers": [
         { "source": "skill:fishing", "per_point": 5 },
         { "source": "trait:sea_legs", "per_point": 5 }
       ],
       "catch_table": [
-        { "id": "halfbeak", "weight": 62, "skill_bonus": -4 },
+        { "id": "halfbeak", "weight": 70, "skill_bonus": -3 },
         { "id": "rockfish", "weight": 24, "skill_bonus": 1 },
         { "id": "black_rockfish", "weight": 10, "skill_bonus": 2 },
-        { "id": "black_sea_bream", "weight": 4, "skill_bonus": 1 }
+        { "id": "black_sea_bream", "weight": 4, "skill_bonus": 0 }
       ],
       "success": {
         "message": "입질이 왔다. 낚싯대가 휘청하더니 고기가 올라왔다.",

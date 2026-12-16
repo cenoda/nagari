@@ -18,6 +18,10 @@ pub const HUNGER_PENALTY_PERCENT: i32 = 20;
 /// 체력이 낮을 때의 시간 보정(%).
 pub const LOW_HEALTH_PENALTY_PERCENT: i32 = 25;
 
+/// 기본 확률이 1~99인 행동의 최종 성공률 상한(%).
+/// 기본 확률이 0이거나 100인 확정 행동은 이 상한을 받지 않는다.
+pub const SUCCESS_CAP_PERCENT: i32 = 95;
+
 /// 통증 보정이 시작되는 기준값.
 pub const PAIN_PENALTY_THRESHOLD: i32 = 60;
 /// 배고픔 보정이 시작되는 기준값.
@@ -60,6 +64,9 @@ pub struct ActionDef {
     /// 닫는 시각(0~23시). 이 시각부터는 닫혀 있다.
     #[serde(default)]
     pub closes_at_hour: Option<u32>,
+    /// 마친 뒤 이 일수만큼 다시 할 수 없다. 0이면 제한이 없다.
+    #[serde(default)]
+    pub cooldown_days: u32,
     pub success: ActionOutcome,
     pub failure: ActionOutcome,
 }
@@ -256,8 +263,9 @@ pub fn modified_minutes(
 }
 
 /// 성공 확률(%)을 계산하고 0~100으로 자른다.
+/// 기본 확률이 1~99인 행동은 95%를 넘지 않는다.
 pub fn success_chance(def: &ActionDef, player: &Player) -> i32 {
-    raw_chance(def, player).clamp(0, 100)
+    finalize_chance(def.base_success_chance, raw_chance(def, player))
 }
 
 /// 생체리듬·피로 같은 몸 상태 보정을 더한 성공 확률(%).
@@ -268,7 +276,16 @@ pub fn success_chance_adjusted(def: &ActionDef, player: &Player, extra: i32) -> 
     if def.base_success_chance <= 0 || def.base_success_chance >= 100 {
         return success_chance(def, player);
     }
-    (raw_chance(def, player) + extra).clamp(0, 100)
+    finalize_chance(def.base_success_chance, raw_chance(def, player) + extra)
+}
+
+/// 기본 확률에 따라 최종 성공 확률을 자른다.
+fn finalize_chance(base_success_chance: i32, raw: i32) -> i32 {
+    if (1..=99).contains(&base_success_chance) {
+        raw.clamp(0, SUCCESS_CAP_PERCENT)
+    } else {
+        raw.clamp(0, 100)
+    }
 }
 
 /// 기본 확률에 데이터 보정을 더한 값. 자르지 않는다.
@@ -321,6 +338,7 @@ mod tests {
             ingredients: Vec::new(),
             opens_at_hour: None,
             closes_at_hour: None,
+            cooldown_days: 0,
             success: outcome("성공"),
             failure: outcome("실패"),
         }
@@ -382,7 +400,7 @@ mod tests {
                 per_point: 10,
             }],
         );
-        assert_eq!(success_chance(&high, &player), 100);
+        assert_eq!(success_chance(&high, &player), 95);
 
         let low = action(
             5,
@@ -423,8 +441,8 @@ mod tests {
                 },
             ],
         );
-        // 50 + 2*5 + 10 + 0 + 40 + (15-50)*-1 = 145
-        assert_eq!(success_chance(&def, &player), 100);
+        // 50 + 2*5 + 10 + 0 + 40 + (15-50)*-1 = 145 → 상한 95.
+        assert_eq!(success_chance(&def, &player), 95);
         assert_eq!(
             ModifierSource::parse("skill:fishing"),
             Some(ModifierSource::Skill("fishing".to_string()))
@@ -490,6 +508,7 @@ mod tests {
         let open = action(50, Vec::new());
         assert_eq!(success_chance_adjusted(&open, &player, -5), 45);
         assert_eq!(success_chance_adjusted(&open, &player, 30), 80);
+        assert_eq!(success_chance_adjusted(&open, &player, 60), 95);
 
         let certain = action(100, Vec::new());
         assert_eq!(success_chance_adjusted(&certain, &player, -25), 100);

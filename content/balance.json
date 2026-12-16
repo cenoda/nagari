@@ -1,0 +1,27 @@
+{
+  "condition": {
+    "max_penalty": 40,
+    "stress_penalty": 5,
+    "stress_heavy_penalty": 10,
+    "pain_penalty": 5,
+    "pain_heavy_penalty": 10,
+    "temperature_penalty": 5,
+    "temperature_heavy_penalty": 10,
+    "temperature_damage_minutes": 60,
+    "stress_sleep_latency_minutes": 20,
+    "temperature_tick_minutes": 10,
+    "comfort": {
+      "sheltered_target": 50,
+      "exposed_base_ambient_c": 18,
+      "exposed_per_degree": 3,
+      "rain_without_coat_penalty": 8
+    }
+  },
+  "growth": {
+    "skill_cap": 20,
+    "muscle_base_xp": 3,
+    "muscle_levels_per_step": 5,
+    "skill_base_xp": 3,
+    "skill_levels_per_step": 5
+  }
+}

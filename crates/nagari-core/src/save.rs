@@ -2,10 +2,12 @@
 //!
 //! 코어는 파일 경로나 실제 시계에 접근하지 않으며, 전달받은 `saved_at_ms`와 JSON만 다룬다.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::balance::Balance;
 use crate::content::Content;
 use crate::item::{ITEM_SLOTS, ItemInstance, ItemSlot};
 use crate::player::Player;
@@ -48,6 +50,9 @@ pub struct SaveState {
     pub(crate) stress_tick: u32,
     pub(crate) pain_tick: u32,
     pub(crate) temperature_tick: u32,
+    /// 체온 위험 구간에서 체력이 줄어들 때까지 남은 분. 옛날 세이브에는 없어 기본값으로 둔다.
+    #[serde(default = "default_temperature_damage_tick")]
+    pub(crate) temperature_damage_tick: u32,
     pub(crate) starvation_tick: u32,
     pub(crate) underwear_tick: u32,
     pub(crate) underwear_uid: Option<u64>,
@@ -67,6 +72,14 @@ pub struct SaveState {
     /// 이번 밤에 집을 비운 분. 옛날 세이브에는 없어 0으로 둔다.
     #[serde(default)]
     pub(crate) night_away_minutes: u32,
+    /// 행동별 마지막 완료 날짜(1970-01-01 기준 일수). 옛날 세이브에는 없어 비어 있다.
+    #[serde(default)]
+    pub(crate) action_cooldowns: BTreeMap<String, i64>,
+}
+
+/// 옛날 세이브에 없는 체온 피해 주기 기본값.
+fn default_temperature_damage_tick() -> u32 {
+    Balance::default().condition.temperature_damage_minutes
 }
 
 /// 옛날 세이브에 없는 생체리듬 기본값.
@@ -129,6 +142,12 @@ pub enum SaveError {
     InvalidFatigueRemainder(u32),
     /// 밤 부재 시간이 올바르지 않다.
     InvalidNightAbsence(u32),
+    /// 근육 경험치가 음수다.
+    InvalidMuscleXp(i32),
+    /// 기술 경험치가 음수다.
+    InvalidSkillXp { skill: String, xp: i32 },
+    /// 체온 피해 카운터가 올바르지 않다.
+    InvalidTemperatureDamageTick(u32),
 }
 
 impl fmt::Display for SaveError {
@@ -179,6 +198,15 @@ impl fmt::Display for SaveError {
             }
             SaveError::InvalidNightAbsence(minutes) => {
                 write!(f, "세이브의 밤 부재 시간이 올바르지 않다: {minutes}분")
+            }
+            SaveError::InvalidMuscleXp(xp) => {
+                write!(f, "세이브의 근육 경험치가 음수다: {xp}")
+            }
+            SaveError::InvalidSkillXp { skill, xp } => {
+                write!(f, "세이브의 기술 '{skill}' 경험치가 음수다: {xp}")
+            }
+            SaveError::InvalidTemperatureDamageTick(tick) => {
+                write!(f, "세이브의 체온 피해 카운터가 올바르지 않다: {tick}")
             }
         }
     }
@@ -246,6 +274,7 @@ impl GameSession {
                 stress_tick: self.stress_tick,
                 pain_tick: self.pain_tick,
                 temperature_tick: self.temperature_tick,
+                temperature_damage_tick: self.temperature_damage_tick,
                 starvation_tick: self.starvation_tick,
                 underwear_tick: self.underwear_tick,
                 underwear_uid: self.underwear_uid,
@@ -255,6 +284,7 @@ impl GameSession {
                 rhythm_hundredths: self.rhythm_hundredths,
                 fatigue_remainder: self.fatigue_remainder,
                 night_away_minutes: self.night_away_minutes,
+                action_cooldowns: self.action_cooldowns.clone(),
             },
         }
     }
@@ -352,6 +382,24 @@ impl GameSession {
         if !(0..=100).contains(&state.player.vitals.fatigue) {
             return Err(SaveError::InvalidFatigue(state.player.vitals.fatigue));
         }
+        if state.player.muscle_xp < 0 {
+            return Err(SaveError::InvalidMuscleXp(state.player.muscle_xp));
+        }
+        for (skill, xp) in &state.player.skill_xp {
+            if *xp < 0 {
+                return Err(SaveError::InvalidSkillXp {
+                    skill: skill.clone(),
+                    xp: *xp,
+                });
+            }
+        }
+        // 체온 피해 주기는 밸런스 수치에 따라 달라질 수 있으므로 저장값은
+        // 0이 아닌 합리적 범위만 검사하고, 복원할 때 현재 설정 이하로 맞춘다.
+        if state.temperature_damage_tick == 0 || state.temperature_damage_tick > 24 * 60 {
+            return Err(SaveError::InvalidTemperatureDamageTick(
+                state.temperature_damage_tick,
+            ));
+        }
         if !(0..=RHYTHM_MAX).contains(&state.rhythm_hundredths) {
             return Err(SaveError::InvalidRhythm(state.rhythm_hundredths));
         }
@@ -375,6 +423,13 @@ impl GameSession {
 
         let rng = CoreRng::from_state(state.rng);
         state.weather.migrate_legacy(&content.climate, &state.clock);
+        // 체온 주기가 60분이던 예전 세이브도 현재 주기로 맞춘다.
+        state.temperature_tick = state
+            .temperature_tick
+            .min(content.balance.condition.temperature_tick_minutes);
+        state.temperature_damage_tick = state
+            .temperature_damage_tick
+            .min(content.balance.condition.temperature_damage_minutes);
 
         Ok(Self {
             world: content.world,
@@ -382,6 +437,7 @@ impl GameSession {
             items: content.items,
             solar: content.solar,
             climate: content.climate,
+            balance: content.balance,
             player: state.player,
             clock: state.clock,
             turn: state.turn,
@@ -398,6 +454,7 @@ impl GameSession {
             stress_tick: state.stress_tick,
             pain_tick: state.pain_tick,
             temperature_tick: state.temperature_tick,
+            temperature_damage_tick: state.temperature_damage_tick,
             starvation_tick: state.starvation_tick,
             underwear_tick: state.underwear_tick,
             underwear_uid: state.underwear_uid,
@@ -408,6 +465,7 @@ impl GameSession {
             rhythm_hundredths: state.rhythm_hundredths,
             fatigue_remainder: state.fatigue_remainder,
             night_away_minutes: state.night_away_minutes,
+            action_cooldowns: state.action_cooldowns,
         })
     }
 }
@@ -1137,5 +1195,152 @@ mod tests {
             assert!(!entry.text.contains("+3"), "{}", entry.text);
             assert!(!entry.text.contains("-5"), "{}", entry.text);
         }
+    }
+
+    #[test]
+    fn old_save_without_difficulty_fields_loads_defaults() {
+        let content = load_content();
+        let session = GameSession::new(content.clone(), 618);
+        let mut value: serde_json::Value =
+            serde_json::from_str(&session.to_save(618).to_json().unwrap()).unwrap();
+        {
+            let state = value["state"].as_object_mut().unwrap();
+            state.remove("temperature_damage_tick");
+            state.remove("action_cooldowns");
+            let player = value["state"]["player"].as_object_mut().unwrap();
+            player.remove("muscle_xp");
+            player.remove("skill_xp");
+        }
+        let json = serde_json::to_string(&value).unwrap();
+        let parsed = SaveFile::from_json(&json).unwrap();
+        assert_eq!(parsed.version, 1);
+        let loaded = GameSession::from_save(content, parsed).unwrap();
+        assert_eq!(loaded.player.muscle_xp, 0);
+        assert!(loaded.player.skill_xp.is_empty());
+        assert!(loaded.action_cooldowns.is_empty());
+        assert_eq!(
+            loaded.temperature_damage_tick,
+            loaded.balance.condition.temperature_damage_minutes
+        );
+        assert_eq!(loaded.view(), session.view());
+    }
+
+    #[test]
+    fn growth_xp_and_cooldowns_round_trip_and_continue_after_load() {
+        let mut content = load_content();
+        {
+            let def = content
+                .actions
+                .iter_mut()
+                .find(|definition| definition.id == "help_neighbor_chores")
+                .unwrap();
+            def.base_success_chance = 100;
+            def.chance_modifiers.clear();
+        }
+        let mut session = GameSession::new(content.clone(), 620);
+        session.minutes_until_weather_change = 10_000;
+        session.location = "neighbor_house".to_string();
+        session.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        session.perform_action("help_neighbor_chores").unwrap();
+        session.player.muscle_xp = 4;
+        session.player.skill_xp.insert("fishing".to_string(), 2);
+        session.temperature_damage_tick = 17;
+
+        let json = session.to_save(620).to_json().unwrap();
+        let mut loaded =
+            GameSession::from_save(content, SaveFile::from_json(&json).expect("세이브 해석"))
+                .expect("복원");
+        assert_eq!(loaded.player.muscle_xp, 4);
+        assert_eq!(loaded.player.skill_xp.get("fishing"), Some(&2));
+        assert_eq!(loaded.temperature_damage_tick, 17);
+        assert_eq!(loaded.action_cooldowns, session.action_cooldowns);
+        assert_eq!(loaded.view(), session.view());
+
+        // 불러온 뒤에도 같은 날은 쿨다운이 걸려 있다.
+        assert!(matches!(
+            loaded.perform_action("help_neighbor_chores"),
+            Err(SessionError::ActionCooldown { .. })
+        ));
+        loaded.clock = GameDateTime::new(2007, 3, 4, 10, 0).unwrap();
+        let action = loaded
+            .view()
+            .actions
+            .into_iter()
+            .find(|action| action.id == "help_neighbor_chores")
+            .unwrap();
+        assert_eq!(action.blocked_reason, None);
+    }
+
+    #[test]
+    fn old_skill_above_the_cap_is_kept_and_never_grows() {
+        let content = load_content();
+        let mut session = GameSession::new(content.clone(), 621);
+        session.player.skills.insert("fishing".to_string(), 25);
+        let json = session.to_save(621).to_json().unwrap();
+        let parsed = SaveFile::from_json(&json).unwrap();
+        let mut loaded = GameSession::from_save(content, parsed).unwrap();
+        assert_eq!(loaded.player.skill("fishing"), 25);
+
+        loaded.location = "breakwater".to_string();
+        loaded.clock = GameDateTime::new(2007, 3, 1, 12, 0).unwrap();
+        loaded.minutes_until_weather_change = 10_000;
+        {
+            let def = loaded
+                .actions
+                .iter_mut()
+                .find(|definition| definition.id == "shore_fishing")
+                .unwrap();
+            def.base_success_chance = 100;
+            def.chance_modifiers.clear();
+        }
+        loaded.perform_action("shore_fishing").unwrap();
+        assert_eq!(loaded.player.skill("fishing"), 25);
+    }
+
+    #[test]
+    fn save_rejects_negative_growth_xp_and_bad_temperature_damage_tick() {
+        let content = load_content();
+        let session = GameSession::new(content.clone(), 622);
+        let valid = session.to_save(622);
+
+        let mut bad_muscle = valid.clone();
+        bad_muscle.state.player.muscle_xp = -1;
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_muscle),
+            Err(SaveError::InvalidMuscleXp(-1))
+        ));
+
+        let mut bad_skill = valid.clone();
+        bad_skill
+            .state
+            .player
+            .skill_xp
+            .insert("fishing".to_string(), -2);
+        assert!(matches!(
+            GameSession::from_save(content.clone(), bad_skill),
+            Err(SaveError::InvalidSkillXp { .. })
+        ));
+
+        for tick in [0, 24 * 60 + 1] {
+            let mut bad_tick = valid.clone();
+            bad_tick.state.temperature_damage_tick = tick;
+            assert!(matches!(
+                GameSession::from_save(content.clone(), bad_tick),
+                Err(SaveError::InvalidTemperatureDamageTick(_))
+            ));
+        }
+
+        // 밸런스의 체온 피해 주기가 짧아져도 옛 세이브는 현재 주기로 맞춰 불러온다.
+        let mut shorter = content.clone();
+        shorter.balance.condition.temperature_damage_minutes = 30;
+        let mut old_valid = valid;
+        old_valid.state.temperature_damage_tick = 60;
+        old_valid.state.temperature_tick = 60;
+        let loaded = GameSession::from_save(shorter, old_valid).unwrap();
+        assert_eq!(loaded.temperature_damage_tick, 30);
+        assert_eq!(
+            loaded.temperature_tick,
+            loaded.balance.condition.temperature_tick_minutes
+        );
     }
 }

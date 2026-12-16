@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::action::{ActionDef, ModifierSource};
+use crate::balance::Balance;
 use crate::climate::{ClimateNormals, MonthClimate};
 use crate::item::{ItemDef, Items, StarterItem};
 use crate::solar::{SolarTerm, SolarTerms};
@@ -72,6 +73,7 @@ pub struct Content {
     pub items: Items,
     pub solar: SolarTerms,
     pub climate: ClimateNormals,
+    pub balance: Balance,
 }
 
 /// 콘텐츠 로딩 오류.
@@ -110,10 +112,14 @@ impl Content {
         let items = read_file(dir, "items.json")?;
         let solar = read_file(dir, "solar_terms.json")?;
         let climate = read_file(dir, "climate.json")?;
-        Self::from_json(&zones, &locations, &actions, &items, &solar, &climate)
+        let balance_json = read_file(dir, "balance.json")?;
+        let balance: Balance = parse("balance.json", &balance_json)?;
+        Self::from_json_with_balance(
+            &zones, &locations, &actions, &items, &solar, &climate, balance,
+        )
     }
 
-    /// JSON 문자열에서 콘텐츠를 만든다.
+    /// JSON 문자열에서 콘텐츠를 만든다. 난이도 수치는 기본값을 쓴다.
     pub fn from_json(
         zones_json: &str,
         locations_json: &str,
@@ -121,6 +127,28 @@ impl Content {
         items_json: &str,
         solar_json: &str,
         climate_json: &str,
+    ) -> Result<Self, ContentError> {
+        Self::from_json_with_balance(
+            zones_json,
+            locations_json,
+            actions_json,
+            items_json,
+            solar_json,
+            climate_json,
+            Balance::default(),
+        )
+    }
+
+    /// JSON 문자열과 난이도 수치에서 콘텐츠를 만든다.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_json_with_balance(
+        zones_json: &str,
+        locations_json: &str,
+        actions_json: &str,
+        items_json: &str,
+        solar_json: &str,
+        climate_json: &str,
+        balance: Balance,
     ) -> Result<Self, ContentError> {
         let zones: ZonesFile = parse("zones.json", zones_json)?;
         let locations: LocationsFile = parse("locations.json", locations_json)?;
@@ -136,6 +164,7 @@ impl Content {
             climate.source,
         )
         .map_err(ContentError::Validation)?;
+        balance.validate().map_err(ContentError::Validation)?;
 
         let world = World::new(
             zones.zones,
@@ -317,6 +346,7 @@ impl Content {
             items,
             solar,
             climate,
+            balance,
         })
     }
 
@@ -452,6 +482,8 @@ mod tests {
             Some(ItemSlot::Bag)
         );
         assert!(content.items.get("ghost").is_none());
+        assert_eq!(content.action("rest").unwrap().cooldown_days, 0);
+        assert_eq!(content.balance, Balance::default());
     }
 
     #[test]
@@ -831,6 +863,89 @@ mod tests {
             content.action("mart_noodles").unwrap().opens_at_hour,
             Some(8)
         );
+
+        // 품삯 일의 영업시간·쿨다운·이웃집 품삯.
+        for (id, opens, closes, cooldown) in [
+            ("help_neighbor_chores", 8, 18, 3),
+            ("haul_warehouse_supplies", 8, 18, 2),
+            ("assist_repairs", 8, 18, 2),
+            ("sort_nets", 6, 18, 1),
+            ("unload_catch", 5, 12, 1),
+        ] {
+            let action = content
+                .action(id)
+                .unwrap_or_else(|| panic!("품삯 일 누락: {id}"));
+            assert_eq!(action.opens_at_hour, Some(opens), "{id} 여는 시각");
+            assert_eq!(action.closes_at_hour, Some(closes), "{id} 닫는 시각");
+            assert_eq!(action.cooldown_days, cooldown, "{id} 쿨다운");
+        }
+        assert_eq!(
+            content
+                .action("help_neighbor_chores")
+                .unwrap()
+                .success
+                .money_krw,
+            5_000
+        );
+        // 낚시와 집안일에는 횟수 제한이 없다.
+        for id in ["shore_fishing", "do_laundry", "tidy_home"] {
+            assert_eq!(
+                content.action(id).unwrap().cooldown_days,
+                0,
+                "{id}는 제한이 없어야 한다"
+            );
+        }
+
+        // 난이도 수치가 파일에서 읽히고 기본값과 같다.
+        assert_eq!(content.balance, Balance::default());
+    }
+
+    #[test]
+    fn catch_table_keeps_black_sea_bream_under_ten_percent_at_the_skill_cap() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let content = Content::load_dir(&dir).expect("content/ 파일을 읽어야 한다");
+        let shore_fishing = content.action("shore_fishing").unwrap();
+        let mut player = crate::player::Player::starter();
+        player
+            .skills
+            .insert("fishing".to_string(), content.balance.growth.skill_cap);
+        let weights = shore_fishing.catch_weights(&player);
+        let total: u32 = weights.iter().sum();
+        assert!(total > 0);
+        let bream_index = shore_fishing
+            .catch_table
+            .iter()
+            .position(|row| row.id == "black_sea_bream")
+            .expect("감성돔 행이 있어야 한다");
+        assert!(
+            weights[bream_index] * 100 <= total * 10,
+            "기술 상한에서 감성돔 비중이 10%를 넘는다: {}/{} ",
+            weights[bream_index],
+            total
+        );
+    }
+
+    #[test]
+    fn invalid_balance_file_is_rejected_by_the_loader() {
+        let bad = Balance {
+            condition: crate::balance::ConditionBalance {
+                temperature_tick_minutes: 0,
+                ..Balance::default().condition
+            },
+            growth: Balance::default().growth,
+        };
+        assert!(matches!(
+            Content::from_json_with_balance(
+                ZONES,
+                LOCATIONS,
+                ACTIONS,
+                ITEMS,
+                &solar(),
+                &climate(),
+                bad
+            ),
+            Err(ContentError::Validation(_))
+        ));
     }
 
     fn with_catch_table(table: &str) -> String {

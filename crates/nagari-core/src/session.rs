@@ -6,10 +6,15 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::action::{self, ActionDef, ActionOutcome};
+use crate::balance::Balance;
 use crate::climate::ClimateNormals;
 use crate::content::Content;
 use crate::item::{ITEM_SLOTS, ItemDef, ItemSlot, Items};
-use crate::player::{Player, VITAL_KINDS, VitalKind, VitalLevel};
+use crate::player::{
+    PAIN_CAUTION_THRESHOLD, PAIN_DANGER_THRESHOLD, Player, STRESS_CAUTION_THRESHOLD,
+    STRESS_DANGER_THRESHOLD, TEMPERATURE_CAUTION_HIGH, TEMPERATURE_CAUTION_LOW,
+    TEMPERATURE_DANGER_HIGH, TEMPERATURE_DANGER_LOW, VITAL_KINDS, VitalKind, VitalLevel,
+};
 use crate::rng::CoreRng;
 use crate::solar::SolarTerms;
 use crate::time::{GameDateTime, minute_label};
@@ -38,14 +43,6 @@ pub const EQUIP_MINUTES: u32 = 1;
 pub const STORAGE_MINUTES: u32 = 1;
 /// 유료 행동의 결과물이 가방에 다 들어가지 않을 때 보여 주는 문구.
 pub const BLOCKED_BAG_FULL: &str = "가방에 자리가 없다";
-/// 체온 쾌적도가 쾌적 목표로 돌아오는 주기(분).
-pub const TEMPERATURE_TICK_MINUTES: u32 = 60;
-/// 야외에서 쾌적하다고 느끼는 기준 기온(°C).
-pub const EXPOSED_COMFORT_AMBIENT_C: i32 = 24;
-/// 야외 기준 기온 1도당 쾌적 목표가 움직이는 양.
-pub const EXPOSED_COMFORT_PER_DEGREE: i32 = 2;
-/// 비가 오는데 외투가 없을 때의 쾌적 목표 보정.
-pub const RAIN_WITHOUT_COAT_PENALTY: i32 = 8;
 /// 착용한 속옷 내구도가 1 줄어드는 주기(분).
 pub const UNDERWEAR_WEAR_MINUTES: u32 = 180;
 /// 기본 속옷을 보내 주는 장소.
@@ -174,6 +171,8 @@ pub enum SessionError {
     InvalidSleepMinutes { minutes: u32 },
     /// 잘 수 없는 장소다.
     CannotSleepHere,
+    /// 마친 뒤 일정 기간이 지나지 않아 다시 할 수 없는 일이다.
+    ActionCooldown { action: String, reason: String },
 }
 
 impl fmt::Display for SessionError {
@@ -266,6 +265,9 @@ impl fmt::Display for SessionError {
                 )
             }
             SessionError::CannotSleepHere => write!(f, "여기서는 잘 수 없다"),
+            SessionError::ActionCooldown { action, reason } => {
+                write!(f, "'{action}'을(를) 할 수 없다. {reason}")
+            }
         }
     }
 }
@@ -381,6 +383,7 @@ pub struct GameSession {
     pub(crate) items: Items,
     pub(crate) solar: SolarTerms,
     pub(crate) climate: ClimateNormals,
+    pub(crate) balance: Balance,
     pub(crate) player: Player,
     pub(crate) clock: GameDateTime,
     pub(crate) turn: u32,
@@ -397,6 +400,7 @@ pub struct GameSession {
     pub(crate) stress_tick: u32,
     pub(crate) pain_tick: u32,
     pub(crate) temperature_tick: u32,
+    pub(crate) temperature_damage_tick: u32,
     pub(crate) starvation_tick: u32,
     pub(crate) underwear_tick: u32,
     /// 내구도 주기를 세고 있는 속옷 인스턴스.
@@ -415,6 +419,8 @@ pub struct GameSession {
     pub(crate) fatigue_remainder: u32,
     /// 이번 밤에 집을 비운 분. 일출 정산 때마다 0으로 돌아간다.
     pub(crate) night_away_minutes: u32,
+    /// 행동별 마지막 완료 날짜(1970-01-01 기준 일수). 쿨다운 계산에 쓴다.
+    pub(crate) action_cooldowns: BTreeMap<String, i64>,
 }
 
 impl GameSession {
@@ -431,6 +437,7 @@ impl GameSession {
             items,
             solar,
             climate,
+            balance,
         } = content;
         let mut rng = CoreRng::from_seed(seed);
         let weather = Weather::initial(&climate, &start, &mut rng);
@@ -443,6 +450,8 @@ impl GameSession {
         let mut player = Player::starter();
         player.inventory = crate::item::Inventory::from_starter(&items);
         let underwear_uid = player.inventory.equipped_uid(ItemSlot::Underwear);
+        let temperature_tick = balance.condition.temperature_tick_minutes;
+        let temperature_damage_tick = balance.condition.temperature_damage_minutes;
 
         let mut session = Self {
             world,
@@ -450,6 +459,7 @@ impl GameSession {
             items,
             solar,
             climate,
+            balance,
             player,
             clock: start,
             turn: 0,
@@ -465,7 +475,8 @@ impl GameSession {
             hunger_tick: HUNGER_TICK_MINUTES,
             stress_tick: STRESS_TICK_MINUTES,
             pain_tick: PAIN_RECOVERY_MINUTES,
-            temperature_tick: TEMPERATURE_TICK_MINUTES,
+            temperature_tick,
+            temperature_damage_tick,
             starvation_tick: STARVATION_HEALTH_TICK_MINUTES,
             underwear_tick: UNDERWEAR_WEAR_MINUTES,
             underwear_uid,
@@ -476,6 +487,7 @@ impl GameSession {
             rhythm_hundredths: RHYTHM_INITIAL,
             fatigue_remainder: 0,
             night_away_minutes: 0,
+            action_cooldowns: BTreeMap::new(),
         };
 
         let opening = format!(
@@ -1091,6 +1103,12 @@ impl GameSession {
                 reason,
             });
         }
+        if let Some(reason) = self.cooldown_reason(&definition) {
+            return Err(SessionError::ActionCooldown {
+                action: definition.name,
+                reason,
+            });
+        }
         if let Some(requirement) = &definition.requires_item {
             let available = self.carried_count(&requirement.id);
             if available < requirement.count {
@@ -1170,6 +1188,10 @@ impl GameSession {
             notes.extend(self.grant_items(&caught, 1));
         }
         self.advance_minutes(minutes);
+        if definition.cooldown_days > 0 {
+            self.action_cooldowns
+                .insert(definition.id.clone(), self.clock.days_since_epoch());
+        }
         self.push_log(LogKind::Action, text);
         for note in notes {
             self.push_log(LogKind::Action, note);
@@ -1202,6 +1224,9 @@ impl GameSession {
         }
         if self.player.vitals.fatigue < SLEEP_RESTED_FATIGUE {
             latency += SLEEP_RESTED_LATENCY;
+        }
+        if self.player.vitals.stress >= STRESS_DANGER_THRESHOLD {
+            latency += self.balance.condition.stress_sleep_latency_minutes;
         }
         let awake_budget = latency.min(minutes);
         let rhythm_before = self.rhythm_hundredths;
@@ -1238,10 +1263,65 @@ impl GameSession {
         Ok(self.view())
     }
 
-    /// 생체리듬·피로에 따른 판정 보정 합계. 목록과 판정이 함께 쓴다.
+    /// 생체리듬·피로·몸 상태에 따른 판정 보정 합계. 목록과 판정이 함께 쓴다.
+    /// 감소 폭은 `balance.json`의 최대치를 넘지 않는다.
     fn condition_adjustment(&self) -> i32 {
-        rhythm_band(self.rhythm_hundredths).check_points
-            + fatigue_penalty(self.player.vitals.fatigue)
+        let total = self.body_condition_penalty()
+            + rhythm_band(self.rhythm_hundredths).check_points
+            + fatigue_penalty(self.player.vitals.fatigue);
+        total.max(-self.balance.condition.max_penalty)
+    }
+
+    /// 스트레스·고통·체온 구간에 따른 성공 확률 감소(<0).
+    fn body_condition_penalty(&self) -> i32 {
+        let vitals = &self.player.vitals;
+        let balance = &self.balance.condition;
+        let mut penalty = 0;
+        if vitals.stress >= STRESS_DANGER_THRESHOLD {
+            penalty -= balance.stress_heavy_penalty;
+        } else if vitals.stress >= STRESS_CAUTION_THRESHOLD {
+            penalty -= balance.stress_penalty;
+        }
+        if vitals.pain >= PAIN_DANGER_THRESHOLD {
+            penalty -= balance.pain_heavy_penalty;
+        } else if vitals.pain >= PAIN_CAUTION_THRESHOLD {
+            penalty -= balance.pain_penalty;
+        }
+        if vitals.temperature < TEMPERATURE_DANGER_LOW
+            || vitals.temperature > TEMPERATURE_DANGER_HIGH
+        {
+            penalty -= balance.temperature_heavy_penalty;
+        } else if vitals.temperature < TEMPERATURE_CAUTION_LOW
+            || vitals.temperature > TEMPERATURE_CAUTION_HIGH
+        {
+            penalty -= balance.temperature_penalty;
+        }
+        penalty
+    }
+
+    /// 쿨다운 중인 행동이면 코어가 만든 안내 문구를 돌려준다.
+    fn cooldown_reason(&self, definition: &ActionDef) -> Option<String> {
+        let days = definition.cooldown_days;
+        if days == 0 {
+            return None;
+        }
+        let completed_day = *self.action_cooldowns.get(&definition.id)?;
+        let elapsed = (self.clock.days_since_epoch() - completed_day).max(0);
+        let cooldown = i64::from(days);
+        if elapsed >= cooldown {
+            return None;
+        }
+        let remaining = cooldown - elapsed;
+        let reason = if elapsed == 0 {
+            "오늘 일은 끝났다".to_string()
+        } else if remaining == 1 {
+            "내일 다시 일이 있다".to_string()
+        } else if remaining == 2 {
+            "모레 다시 일이 있다".to_string()
+        } else {
+            format!("{remaining}일 뒤에 다시 일이 있다")
+        };
+        Some(reason)
     }
 
     /// 행동이 요구하는 물건을 충분히 들고 있는지. 요구가 없으면 늘 참이다.
@@ -1298,8 +1378,11 @@ impl GameSession {
         }
     }
 
-    /// 목록에 잠금 사유를 붙인다. 재료 부족이 먼저고, 다음이 가방 자리다.
+    /// 목록에 잠금 사유를 붙인다. 쿨다운이 먼저고, 다음이 재료 부족, 다음이 가방 자리다.
     fn blocked_reason(&self, definition: &ActionDef) -> Option<String> {
+        if let Some(reason) = self.cooldown_reason(definition) {
+            return Some(reason);
+        }
         if let Some(missing) = self.missing_ingredients_text(definition) {
             return Some(format!("재료가 모자란다: {missing}"));
         }
@@ -1654,10 +1737,10 @@ impl GameSession {
         vitals.clamp();
 
         self.player.money_krw = (self.player.money_krw + outcome.money_krw).max(0);
-        self.player.muscle = (self.player.muscle + outcome.muscle).clamp(0, 100);
+        let growth = self.balance.growth;
+        self.player.gain_muscle_xp(outcome.muscle, &growth);
         if let Some(gain) = &outcome.skill_gain {
-            let skill = self.player.skills.entry(gain.id.clone()).or_insert(0);
-            *skill = (*skill + gain.amount).max(0);
+            self.player.gain_skill_xp(&gain.id, gain.amount, &growth);
         }
 
         let mut notes = Vec::new();
@@ -1817,17 +1900,19 @@ impl GameSession {
 
     /// 지금 장소와 날씨·복장에 따른 체온 쾌적 목표.
     fn comfort_target(&self) -> i32 {
+        let comfort = &self.balance.condition.comfort;
         if !self.walking_outdoors && self.world.is_sheltered(&self.location) {
-            return 50;
+            return comfort.sheltered_target;
         }
         let ambient = i32::from(self.ambient_temperature_c());
         let warmth = self.player.inventory.warmth_sum(&self.items);
-        let mut target =
-            50 + (ambient - EXPOSED_COMFORT_AMBIENT_C) * EXPOSED_COMFORT_PER_DEGREE + warmth;
+        let mut target = comfort.sheltered_target
+            + (ambient - comfort.exposed_base_ambient_c) * comfort.exposed_per_degree
+            + warmth;
         if matches!(self.weather.kind, WeatherKind::Rain | WeatherKind::Snow)
             && self.player.inventory.equipped(ItemSlot::Coat).is_none()
         {
-            target -= RAIN_WITHOUT_COAT_PENALTY;
+            target -= comfort.rain_without_coat_penalty;
         }
         target.clamp(0, 100)
     }
@@ -1985,6 +2070,8 @@ impl GameSession {
     }
 
     fn tick_vitals(&mut self) {
+        let temperature_tick_minutes = self.balance.condition.temperature_tick_minutes;
+        let temperature_damage_minutes = self.balance.condition.temperature_damage_minutes;
         self.hunger_tick = self.hunger_tick.saturating_sub(1);
         if self.hunger_tick == 0 {
             self.hunger_tick = HUNGER_TICK_MINUTES;
@@ -2009,11 +2096,11 @@ impl GameSession {
 
         let target = self.comfort_target();
         if self.player.vitals.temperature == target {
-            self.temperature_tick = TEMPERATURE_TICK_MINUTES;
+            self.temperature_tick = temperature_tick_minutes;
         } else {
             self.temperature_tick = self.temperature_tick.saturating_sub(1);
             if self.temperature_tick == 0 {
-                self.temperature_tick = TEMPERATURE_TICK_MINUTES;
+                self.temperature_tick = temperature_tick_minutes;
                 if self.player.vitals.temperature < target {
                     self.player.vitals.temperature += 1;
                 } else {
@@ -2030,6 +2117,18 @@ impl GameSession {
             }
         } else {
             self.starvation_tick = STARVATION_HEALTH_TICK_MINUTES;
+        }
+
+        if self.player.vitals.temperature < TEMPERATURE_DANGER_LOW
+            || self.player.vitals.temperature > TEMPERATURE_DANGER_HIGH
+        {
+            self.temperature_damage_tick = self.temperature_damage_tick.saturating_sub(1);
+            if self.temperature_damage_tick == 0 {
+                self.temperature_damage_tick = temperature_damage_minutes;
+                self.player.vitals.health -= 1;
+            }
+        } else {
+            self.temperature_damage_tick = temperature_damage_minutes;
         }
 
         self.tick_underwear();
@@ -2975,6 +3074,16 @@ mod tests {
 
         let money_before = session.player.money_krw;
         let skill_before = session.player.skill("fishing");
+        // 다음 기술 1까지 1 경험치만 남겨 둔다.
+        let need = crate::player::xp_required(
+            skill_before,
+            session.balance.growth.skill_base_xp,
+            session.balance.growth.skill_levels_per_step,
+        );
+        session
+            .player
+            .skill_xp
+            .insert("fishing".to_string(), need - 1);
         let view = session.perform_action("sort_nets").unwrap();
         assert_eq!(session.player.money_krw, money_before + 5_000);
         assert_eq!(session.player.skill("fishing"), skill_before + 1);
@@ -3267,9 +3376,12 @@ mod tests {
         session.location = "breakwater".to_string();
         let warmth = session.player.inventory.warmth_sum(&session.items);
         let ambient = i32::from(session.ambient_temperature_c());
+        let comfort = session.balance.condition.comfort;
         assert_eq!(
             session.comfort_target(),
-            (50 + (ambient - EXPOSED_COMFORT_AMBIENT_C) * EXPOSED_COMFORT_PER_DEGREE + warmth)
+            (comfort.sheltered_target
+                + (ambient - comfort.exposed_base_ambient_c) * comfort.exposed_per_degree
+                + warmth)
                 .clamp(0, 100)
         );
         assert!(session.comfort_target() < 50);
@@ -3286,9 +3398,10 @@ mod tests {
             .get("spring_coat")
             .map_or(0, |definition| definition.warmth);
         session.player.inventory.take_equipped(ItemSlot::Coat);
+        let comfort = session.balance.condition.comfort;
         assert_eq!(
             session.comfort_target(),
-            (with_coat - coat_warmth - RAIN_WITHOUT_COAT_PENALTY).clamp(0, 100)
+            (with_coat - coat_warmth - comfort.rain_without_coat_penalty).clamp(0, 100)
         );
 
         // 처마 밑에서는 날씨와 상관없이 50이다.
@@ -3315,10 +3428,11 @@ mod tests {
             .map_or(0, |definition| definition.warmth);
         rain.player.inventory.take_equipped(ItemSlot::Coat);
         snow.player.inventory.take_equipped(ItemSlot::Coat);
+        let comfort = rain.balance.condition.comfort;
         assert_eq!(rain.comfort_target(), snow.comfort_target());
         assert_eq!(
             snow.comfort_target(),
-            (with_coat - coat_warmth - RAIN_WITHOUT_COAT_PENALTY).clamp(0, 100)
+            (with_coat - coat_warmth - comfort.rain_without_coat_penalty).clamp(0, 100)
         );
     }
 
@@ -3354,7 +3468,8 @@ mod tests {
     fn march_daytime_breakwater_is_colder_than_home_even_with_the_cap() {
         let mut session = session(21);
         session.clock.hour = 12;
-        set_weather_tenths(&mut session, WeatherKind::Clear, 150);
+        // 3월 맑은 낮의 기온 10°C.
+        set_weather_tenths(&mut session, WeatherKind::Clear, 100);
         let cap = session
             .player
             .inventory
@@ -3392,13 +3507,13 @@ mod tests {
             .clone();
         assert!(route.outdoor);
         session.walking_outdoors = true;
-        session.advance_minutes(TEMPERATURE_TICK_MINUTES);
+        session.advance_minutes(session.balance.condition.temperature_tick_minutes);
         session.walking_outdoors = false;
         assert_eq!(session.player.vitals.temperature, 49);
 
         // 같은 60분을 집에서 보내면 그대로다.
         session.player.vitals.temperature = 50;
-        session.advance_minutes(TEMPERATURE_TICK_MINUTES);
+        session.advance_minutes(session.balance.condition.temperature_tick_minutes);
         assert_eq!(session.player.vitals.temperature, 50);
     }
 
@@ -3412,11 +3527,11 @@ mod tests {
 
         let target = session.comfort_target();
         session.player.vitals.temperature = 30;
-        session.advance_minutes(TEMPERATURE_TICK_MINUTES);
+        session.advance_minutes(session.balance.condition.temperature_tick_minutes);
         assert_eq!(session.player.vitals.temperature, 31);
 
         session.player.vitals.temperature = 90;
-        session.advance_minutes(TEMPERATURE_TICK_MINUTES);
+        session.advance_minutes(session.balance.condition.temperature_tick_minutes);
         assert_eq!(session.player.vitals.temperature, 89);
         assert!(target > 30 && target < 90);
     }
@@ -3940,6 +4055,22 @@ mod tests {
         let stress = session.player.vitals.stress;
         let fishing = session.player.skill("fishing");
         let carried = session.player.inventory.carried_len();
+        // 근육량과 어업 기술이 한 번에 오를 만큼 경험치를 채워 둔다.
+        let muscle_need = crate::player::xp_required(
+            muscle,
+            session.balance.growth.muscle_base_xp,
+            session.balance.growth.muscle_levels_per_step,
+        );
+        let fishing_need = crate::player::xp_required(
+            fishing,
+            session.balance.growth.skill_base_xp,
+            session.balance.growth.skill_levels_per_step,
+        );
+        session.player.muscle_xp = muscle_need - 1;
+        session
+            .player
+            .skill_xp
+            .insert("fishing".to_string(), fishing_need - 1);
 
         let view = session.perform_action("shore_fishing").unwrap();
 
@@ -4078,6 +4209,16 @@ mod tests {
         let fish = session.player.inventory.add_carried("rockfish", 0);
         let rice = session.player.inventory.add_carried("instant_rice", 0);
         force_action(&mut session, "cook_rockfish_grill", 100);
+        // 다음 요리 기술 1까지 1 경험치만 남겨 둔다.
+        let need = crate::player::xp_required(
+            session.player.skill("cooking"),
+            session.balance.growth.skill_base_xp,
+            session.balance.growth.skill_levels_per_step,
+        );
+        session
+            .player
+            .skill_xp
+            .insert("cooking".to_string(), need - 1);
         let hunger = session.player.vitals.hunger;
         let cooking = session.player.skill("cooking");
 
@@ -4212,13 +4353,18 @@ mod tests {
     }
 
     #[test]
-    fn wage_work_still_runs_at_night() {
+    fn wage_work_keeps_its_working_hours() {
         let mut session = session(40);
         session.location = "auction_house".to_string();
         session.clock = GameDateTime::new(2007, 3, 1, 19, 0).unwrap();
         session.minutes_until_weather_change = 10_000;
         force_action(&mut session, "unload_catch", 0);
 
+        let error = session.perform_action("unload_catch").unwrap_err();
+        assert!(matches!(error, SessionError::ActionClosed { .. }));
+
+        // 하역은 05:00~12:00 안에만 할 수 있다.
+        session.clock = GameDateTime::new(2007, 3, 2, 11, 0).unwrap();
         session.perform_action("unload_catch").unwrap();
         assert_eq!(session.turn, 1);
     }
@@ -4352,6 +4498,14 @@ mod tests {
                 }
             }
             force_action(&mut ok, id, 100);
+            if gains_skill {
+                let need = crate::player::xp_required(
+                    ok.player.skill("cooking"),
+                    ok.balance.growth.skill_base_xp,
+                    ok.balance.growth.skill_levels_per_step,
+                );
+                ok.player.skill_xp.insert("cooking".to_string(), need - 1);
+            }
             let hunger = ok.player.vitals.hunger;
             let stress = ok.player.vitals.stress;
             let temp = ok.player.vitals.temperature;
@@ -5517,5 +5671,286 @@ mod tests {
             saw_withdraw_theft,
             "찾은 뒤 잔액에서도 털리는 시드가 있어야 한다"
         );
+    }
+
+    // ── 난이도: 몸 상태 불이익·쿨다운·성장 ────────────────────────────
+
+    #[test]
+    fn body_condition_penalties_apply_in_bands_and_cap_at_forty() {
+        let mut s = session(900);
+        s.actions = vec![home_check_action(&s, 50)];
+        s.rhythm_hundredths = 4000;
+        s.player.vitals.fatigue = 0;
+        let chance = |s: &GameSession| s.view().actions[0].success_chance;
+
+        for (stress, expect) in [(59, 50), (60, 45), (79, 45), (80, 40), (100, 40)] {
+            s.player.vitals.stress = stress;
+            assert_eq!(chance(&s), expect, "스트레스 {stress}");
+        }
+        s.player.vitals.stress = 15;
+        for (pain, expect) in [(29, 50), (30, 45), (59, 45), (60, 40), (100, 40)] {
+            s.player.vitals.pain = pain;
+            assert_eq!(chance(&s), expect, "고통 {pain}");
+        }
+        s.player.vitals.pain = 0;
+        for (temperature, expect) in [
+            (0, 40),
+            (19, 40),
+            (20, 45),
+            (39, 45),
+            (40, 50),
+            (60, 50),
+            (61, 45),
+            (80, 45),
+            (81, 40),
+            (100, 40),
+        ] {
+            s.player.vitals.temperature = temperature;
+            assert_eq!(chance(&s), expect, "체온 {temperature}");
+        }
+
+        // 피로·리듬까지 더하면 -55가 되지만 감소 폭은 -40이 한계다.
+        s.player.vitals.stress = 80;
+        s.player.vitals.pain = 60;
+        s.player.vitals.temperature = 10;
+        s.player.vitals.fatigue = 90;
+        s.rhythm_hundredths = 0;
+        assert_eq!(chance(&s), 10);
+        let report = {
+            s.perform_action("rest_at_home").unwrap();
+            s.latest_events
+                .iter()
+                .find(|entry| entry.text.contains("성공 확률"))
+                .unwrap()
+                .text
+                .clone()
+        };
+        assert!(report.contains("성공 확률 10%"), "{report}");
+
+        // 기본 100% 행동은 몸 상태를 무시한다.
+        let mut certain = session(901);
+        certain.actions = vec![home_check_action(&certain, 100)];
+        certain.player.vitals.stress = 100;
+        certain.player.vitals.pain = 100;
+        certain.player.vitals.temperature = 0;
+        certain.player.vitals.fatigue = 100;
+        assert_eq!(certain.view().actions[0].success_chance, 100);
+
+        // 기본 1~99% 행동의 최종 상한은 95%다.
+        let mut capped = session(902);
+        capped.actions = vec![home_check_action(&capped, 95)];
+        capped.rhythm_hundredths = 9000;
+        assert_eq!(capped.view().actions[0].success_chance, 95);
+    }
+
+    #[test]
+    fn temperature_moves_faster_outdoors_and_recovers_indoors() {
+        let mut s = session(910);
+        s.minutes_until_weather_change = 10_000;
+        let tick = s.balance.condition.temperature_tick_minutes;
+        assert_eq!(tick, 10);
+        set_weather_tenths(&mut s, WeatherKind::Clear, -200);
+        s.location = "breakwater".to_string();
+        s.player.vitals.temperature = 50;
+        s.advance_minutes(tick);
+        assert_eq!(s.player.vitals.temperature, 49);
+
+        s.location = "home".to_string();
+        s.player.vitals.temperature = 40;
+        s.advance_minutes(tick);
+        assert_eq!(s.player.vitals.temperature, 41);
+    }
+
+    #[test]
+    fn dangerous_temperature_costs_health_every_hour() {
+        let mut cold = session(911);
+        cold.minutes_until_weather_change = 10_000;
+        cold.location = "breakwater".to_string();
+        set_weather_tenths(&mut cold, WeatherKind::Clear, -200);
+        cold.player.vitals.temperature = 15;
+        let damage_minutes = cold.balance.condition.temperature_damage_minutes;
+        cold.advance_minutes(damage_minutes - 1);
+        assert_eq!(cold.player.vitals.health, 100, "아직 1분 남았다");
+        cold.advance_minutes(1);
+        assert_eq!(cold.player.vitals.health, 99);
+        cold.advance_minutes(damage_minutes);
+        assert_eq!(cold.player.vitals.health, 98);
+
+        // 안전한 곳으로 돌아가면 카운터가 초기화된다.
+        cold.location = "home".to_string();
+        cold.player.vitals.temperature = 50;
+        cold.advance_minutes(1);
+        assert_eq!(
+            cold.temperature_damage_tick,
+            cold.balance.condition.temperature_damage_minutes
+        );
+
+        let mut hot = session(912);
+        hot.minutes_until_weather_change = 10_000;
+        hot.location = "breakwater".to_string();
+        set_weather_tenths(&mut hot, WeatherKind::Clear, 400);
+        hot.player.vitals.temperature = 85;
+        hot.advance_minutes(damage_minutes - 1);
+        assert_eq!(hot.player.vitals.health, 100);
+        hot.advance_minutes(1);
+        assert_eq!(hot.player.vitals.health, 99);
+    }
+
+    #[test]
+    fn high_stress_delays_falling_asleep_by_twenty_minutes() {
+        let mut calm = session(920);
+        calm.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        calm.rhythm_hundredths = 4000;
+        calm.player.vitals.fatigue = 50;
+        calm.player.vitals.stress = 79;
+        calm.perform_sleep(60).unwrap();
+        assert!(
+            calm.latest_events
+                .last()
+                .unwrap()
+                .text
+                .contains("15분 만에 잠들어 45분 잤다")
+        );
+
+        let mut stressed = session(920);
+        stressed.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
+        stressed.rhythm_hundredths = 4000;
+        stressed.player.vitals.fatigue = 50;
+        stressed.player.vitals.stress = 80;
+        stressed.perform_sleep(60).unwrap();
+        assert!(
+            stressed
+                .latest_events
+                .last()
+                .unwrap()
+                .text
+                .contains("35분 만에 잠들어 25분 잤다")
+        );
+    }
+
+    fn cooldown_action(session: &GameSession, days: u32, chance: i32) -> ActionDef {
+        let mut def = session
+            .actions
+            .iter()
+            .find(|definition| definition.id == "rest_at_home")
+            .cloned()
+            .expect("휴식 행동이 있어야 한다");
+        def.id = "shift".to_string();
+        def.name = "품삯 일".to_string();
+        def.location_id = "home".to_string();
+        def.base_success_chance = chance;
+        def.chance_modifiers.clear();
+        def.opens_at_hour = None;
+        def.closes_at_hour = None;
+        def.cooldown_days = days;
+        def
+    }
+
+    #[test]
+    fn cooldown_blocks_until_the_day_boundary_and_applies_on_failure() {
+        let mut s = session(930);
+        s.minutes_until_weather_change = 10_000;
+        s.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        s.actions = vec![cooldown_action(&s, 2, 100)];
+        s.perform_action("shift").unwrap();
+
+        let reason = |s: &GameSession| {
+            s.view()
+                .actions
+                .iter()
+                .find(|action| action.id == "shift")
+                .and_then(|action| action.blocked_reason.clone())
+        };
+        assert_eq!(reason(&s).as_deref(), Some("오늘 일은 끝났다"));
+        assert!(matches!(
+            s.perform_action("shift"),
+            Err(SessionError::ActionCooldown { .. })
+        ));
+
+        // 다음 날 자정을 넘으면 남은 날짜로 이유가 바뀐다.
+        s.clock = GameDateTime::new(2007, 3, 2, 0, 0).unwrap();
+        assert_eq!(reason(&s).as_deref(), Some("내일 다시 일이 있다"));
+        assert!(matches!(
+            s.perform_action("shift"),
+            Err(SessionError::ActionCooldown { .. })
+        ));
+
+        // 이틀 뒤 자정을 넘기면 다시 할 수 있다.
+        s.clock = GameDateTime::new(2007, 3, 3, 0, 0).unwrap();
+        assert_eq!(reason(&s), None);
+        s.perform_action("shift").unwrap();
+
+        // 실패해도 쿨다운이 걸린다.
+        let mut failed = session(931);
+        failed.minutes_until_weather_change = 10_000;
+        failed.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        failed.actions = vec![cooldown_action(&failed, 1, 0)];
+        failed.perform_action("shift").unwrap();
+        assert_eq!(reason(&failed).as_deref(), Some("오늘 일은 끝났다"));
+        failed.clock = GameDateTime::new(2007, 3, 2, 0, 0).unwrap();
+        assert_eq!(reason(&failed), None);
+    }
+
+    #[test]
+    fn cooldown_counts_from_the_completion_date_across_midnight() {
+        let mut s = session(932);
+        s.minutes_until_weather_change = 10_000;
+        s.clock = GameDateTime::new(2007, 3, 1, 23, 30).unwrap();
+        let mut def = cooldown_action(&s, 1, 100);
+        def.base_minutes = 60;
+        s.actions = vec![def];
+        s.perform_action("shift").unwrap();
+        assert_eq!(s.clock, GameDateTime::new(2007, 3, 2, 0, 30).unwrap());
+
+        s.clock = GameDateTime::new(2007, 3, 2, 23, 59).unwrap();
+        assert!(matches!(
+            s.perform_action("shift"),
+            Err(SessionError::ActionCooldown { .. })
+        ));
+        s.clock = GameDateTime::new(2007, 3, 3, 0, 0).unwrap();
+        s.perform_action("shift").unwrap();
+    }
+
+    #[test]
+    fn neighbor_work_shows_cooldown_reason_and_three_day_gap() {
+        let mut s = session(933);
+        s.minutes_until_weather_change = 10_000;
+        s.location = "neighbor_house".to_string();
+        s.clock = GameDateTime::new(2007, 3, 1, 10, 0).unwrap();
+        force_action(&mut s, "help_neighbor_chores", 100);
+        s.perform_action("help_neighbor_chores").unwrap();
+
+        let view = s.view();
+        let action = view
+            .actions
+            .iter()
+            .find(|action| action.id == "help_neighbor_chores")
+            .expect("할 수 없는 일도 목록에 남는다");
+        assert_eq!(action.blocked_reason.as_deref(), Some("오늘 일은 끝났다"));
+
+        s.clock = GameDateTime::new(2007, 3, 2, 10, 0).unwrap();
+        let view = s.view();
+        let action = view
+            .actions
+            .iter()
+            .find(|action| action.id == "help_neighbor_chores")
+            .unwrap();
+        assert_eq!(
+            action.blocked_reason.as_deref(),
+            Some("모레 다시 일이 있다")
+        );
+
+        s.clock = GameDateTime::new(2007, 3, 4, 7, 0).unwrap();
+        let view = s.view();
+        let action = view
+            .actions
+            .iter()
+            .find(|action| action.id == "help_neighbor_chores")
+            .unwrap();
+        assert!(!action.open);
+        assert_eq!(action.closed_reason.as_deref(), Some("08:00에 연다"));
+        assert_eq!(action.blocked_reason, None);
+        s.clock = GameDateTime::new(2007, 3, 4, 8, 0).unwrap();
+        s.perform_action("help_neighbor_chores").unwrap();
     }
 }
