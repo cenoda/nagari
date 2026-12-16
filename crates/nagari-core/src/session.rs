@@ -189,7 +189,11 @@ impl fmt::Display for SessionError {
             }
             SessionError::UnknownAction(id) => write!(f, "존재하지 않는 행동이다: {id}"),
             SessionError::ActionUnavailable { action, location } => {
-                write!(f, "지금 장소({location})에서는 '{action}'을(를) 할 수 없다")
+                write!(
+                    f,
+                    "지금 장소({location})에서는 '{action}'{} 할 수 없다",
+                    object_particle(action)
+                )
             }
             SessionError::InsufficientFunds {
                 action,
@@ -207,7 +211,11 @@ impl fmt::Display for SessionError {
             SessionError::Deceased => write!(f, "이미 사망했다. 새 게임으로 다시 시작해야 한다"),
             SessionError::UnknownItem(uid) => write!(f, "소지품에 없는 물건이다: {uid}"),
             SessionError::ItemHasNoSlot(name) => {
-                write!(f, "'{name}'은(는) 몸에 걸칠 수 있는 물건이 아니다")
+                write!(
+                    f,
+                    "'{name}'{} 몸에 걸칠 수 있는 물건이 아니다",
+                    topic_particle(name)
+                )
             }
             SessionError::UnknownSlot(slot) => write!(f, "존재하지 않는 착용 슬롯이다: {slot}"),
             SessionError::EmptySlot(slot) => write!(f, "{slot} 칸이 비어 있다"),
@@ -218,7 +226,11 @@ impl fmt::Display for SessionError {
                 write!(f, "더 들 수 있는 물건이 없다 (한도 {limit}개)")
             }
             SessionError::ActionClosed { action, reason } => {
-                write!(f, "'{action}'은(는) 지금 할 수 없다. {reason}")
+                write!(
+                    f,
+                    "'{action}'{} 지금 할 수 없다. {reason}",
+                    topic_particle(action)
+                )
             }
             SessionError::MissingRequiredItem {
                 action,
@@ -228,14 +240,19 @@ impl fmt::Display for SessionError {
             } => {
                 write!(
                     f,
-                    "'{action}'에는 '{item}'이(가) {required}개 필요한데 {available}개뿐이다"
+                    "'{action}'에는 '{item}'{} {required}개 필요한데 {available}개뿐이다",
+                    subject_particle(item)
                 )
             }
             SessionError::MissingIngredients { action, missing } => {
                 write!(f, "'{action}'에는 재료가 모자란다: {missing}")
             }
             SessionError::NoRoomInBag { action } => {
-                write!(f, "'{action}'을(를) 하려면 가방에 자리가 있어야 한다")
+                write!(
+                    f,
+                    "'{action}'{} 하려면 가방에 자리가 있어야 한다",
+                    object_particle(action)
+                )
             }
             SessionError::NotAtStorage => {
                 write!(f, "보관함이 있는 곳에서만 할 수 있다")
@@ -266,7 +283,11 @@ impl fmt::Display for SessionError {
             }
             SessionError::CannotSleepHere => write!(f, "여기서는 잘 수 없다"),
             SessionError::ActionCooldown { action, reason } => {
-                write!(f, "'{action}'을(를) 할 수 없다. {reason}")
+                write!(
+                    f,
+                    "'{action}'{} 할 수 없다. {reason}",
+                    object_particle(action)
+                )
             }
         }
     }
@@ -865,12 +886,19 @@ impl GameSession {
             }
             let text = match previous_name {
                 Some(previous) => format!(
-                    "{}을(를) 벗고 {}을(를) {}.",
+                    "{}{} 벗고 {}{} {}.",
                     previous,
+                    object_particle(&previous),
                     def.name,
+                    object_particle(&def.name),
                     equip_verb(slot)
                 ),
-                None => format!("{}을(를) {}.", def.name, equip_verb(slot)),
+                None => format!(
+                    "{}{} {}.",
+                    def.name,
+                    object_particle(&def.name),
+                    equip_verb(slot)
+                ),
             };
             self.push_log(LogKind::Action, text);
         }
@@ -909,7 +937,7 @@ impl GameSession {
         self.player.inventory.add_carried_instance(instance);
         self.push_log(
             LogKind::Action,
-            format!("{}을(를) 벗어 가방에 넣었다.", name),
+            format!("{}{} 벗어 가방에 넣었다.", name, object_particle(&name)),
         );
         self.check_emergency();
         self.latest_changes = self.build_changes(&before, EQUIP_MINUTES);
@@ -1184,8 +1212,14 @@ impl GameSession {
         let mut notes = self.apply_outcome(outcome);
         if let Some(caught) = caught {
             let name = self.item_name(&caught);
-            notes.push(format!("{name} 한 마리를 낚았다."));
-            notes.extend(self.grant_items(&caught, 1));
+            let (taken, _) = self.add_carried_up_to(&caught, 1);
+            if taken > 0 {
+                notes.push(format!("{name} 한 마리를 낚았다."));
+            } else {
+                notes.push(format!(
+                    "{name} 한 마리를 낚았지만 가방이 가득 차 두고 왔다."
+                ));
+            }
         }
         self.advance_minutes(minutes);
         if definition.cooldown_days > 0 {
@@ -1772,10 +1806,10 @@ impl GameSession {
         }
     }
 
-    /// 아이템을 개수만큼 얻는다. 가방이 가득 차면 남은 것은 두고 온다.
-    fn grant_items(&mut self, item_id: &str, count: u32) -> Vec<String> {
+    /// 아이템을 가방 한도 안에서 가능한 만큼 넣는다. `(챙긴 수, 두고 온 수)`를 돌려준다.
+    fn add_carried_up_to(&mut self, item_id: &str, count: u32) -> (u32, u32) {
         let Some(def) = self.items.get(item_id).cloned() else {
-            return Vec::new();
+            return (0, 0);
         };
         let durability = def.initial_durability();
         let mut taken = 0;
@@ -1790,16 +1824,22 @@ impl GameSession {
                 taken += 1;
             }
         }
+        (taken, left)
+    }
+
+    /// 아이템을 개수만큼 얻는다. 가방이 가득 차면 남은 것은 두고 온다.
+    fn grant_items(&mut self, item_id: &str, count: u32) -> Vec<String> {
+        let Some(name) = self.items.get(item_id).map(|def| def.name.clone()) else {
+            return Vec::new();
+        };
+        let (taken, left) = self.add_carried_up_to(item_id, count);
 
         let mut notes = Vec::new();
         if taken > 0 {
-            notes.push(format!("{} {}개를 챙겼다.", def.name, taken));
+            notes.push(format!("{name} {taken}개를 챙겼다."));
         }
         if left > 0 {
-            notes.push(format!(
-                "가방이 가득 차 {} {}개는 두고 왔다.",
-                def.name, left
-            ));
+            notes.push(format!("가방이 가득 차 {name} {left}개는 두고 왔다."));
         }
         notes
     }
@@ -2195,8 +2235,10 @@ impl GameSession {
             self.push_log(
                 LogKind::Danger,
                 format!(
-                    "쓰러졌다. {place}(으)로 옮겨졌다. 생존 판정 {}%, 판정 {}.",
-                    dice.chance, dice.roll
+                    "쓰러졌다. {place}{} 옮겨졌다. 생존 판정 {}%, 판정 {}.",
+                    direction_particle(&place),
+                    dice.chance,
+                    dice.roll
                 ),
             );
         } else {
@@ -2341,20 +2383,49 @@ fn format_krw(amount: i64) -> String {
     grouped.chars().rev().collect()
 }
 
+/// 마지막 글자의 한글 종성 인덱스(0이면 받침 없음, 8이면 `ㄹ` 받침).
+fn hangul_jongseong(name: &str) -> Option<u32> {
+    let last = name.chars().last()?;
+    let code = last as u32;
+    if !(0xAC00..=0xD7A3).contains(&code) {
+        return None;
+    }
+    Some((code - 0xAC00) % 28)
+}
+
 /// 목적격 조사. 받침이 있으면 `을`, 없으면 `를`.
 fn object_particle(name: &str) -> &'static str {
-    let Some(last) = name.chars().last() else {
-        return "을(를)";
-    };
-    let code = last as u32;
-    // 한글 음절 범위에서만 받침을 본다.
-    if !(0xAC00..=0xD7A3).contains(&code) {
-        return "을(를)";
+    match hangul_jongseong(name) {
+        Some(0) => "를",
+        Some(_) => "을",
+        None => "을(를)",
     }
-    if (code - 0xAC00).is_multiple_of(28) {
-        "를"
-    } else {
-        "을"
+}
+
+/// 보조사. 받침이 있으면 `은`, 없으면 `는`.
+fn topic_particle(name: &str) -> &'static str {
+    match hangul_jongseong(name) {
+        Some(0) => "는",
+        Some(_) => "은",
+        None => "은(는)",
+    }
+}
+
+/// 주격 조사. 받침이 있으면 `이`, 없으면 `가`.
+fn subject_particle(name: &str) -> &'static str {
+    match hangul_jongseong(name) {
+        Some(0) => "가",
+        Some(_) => "이",
+        None => "이(가)",
+    }
+}
+
+/// 방향 조사. 받침이 없거나 `ㄹ` 받침이면 `로`, 그 외 받침이 있으면 `으로`.
+fn direction_particle(name: &str) -> &'static str {
+    match hangul_jongseong(name) {
+        Some(0 | 8) => "로",
+        Some(_) => "으로",
+        None => "(으)로",
     }
 }
 
@@ -5952,5 +6023,54 @@ mod tests {
         assert_eq!(action.blocked_reason, None);
         s.clock = GameDateTime::new(2007, 3, 4, 8, 0).unwrap();
         s.perform_action("help_neighbor_chores").unwrap();
+    }
+
+    #[test]
+    fn korean_particles_match_final_consonant() {
+        assert_eq!(object_particle("봄 외투"), "를");
+        assert_eq!(object_particle("털모자"), "를");
+        assert_eq!(object_particle("면 양말"), "을");
+        assert_eq!(topic_particle("봄 외투"), "는");
+        assert_eq!(topic_particle("면 양말"), "은");
+        assert_eq!(subject_particle("계란"), "이");
+        assert_eq!(subject_particle("두부"), "가");
+        assert_eq!(direction_particle("보건소"), "로");
+        assert_eq!(direction_particle("마을"), "로");
+        assert_eq!(direction_particle("집"), "으로");
+    }
+
+    #[test]
+    fn shore_fishing_logs_single_catch_line_without_duplicate_grant() {
+        let mut session = forced_fishing_session(19, 100);
+        let view = session.perform_action("shore_fishing").unwrap();
+        assert!(
+            view.latest_events
+                .iter()
+                .any(|entry| entry.text.ends_with("한 마리를 낚았다."))
+        );
+        assert!(
+            !view
+                .latest_events
+                .iter()
+                .any(|entry| entry.text.contains("개를 챙겼다"))
+        );
+
+        let mut full = forced_fishing_session(19, 100);
+        let limit = full.player.inventory.carry_limit(&full.items) as usize;
+        while full.player.inventory.carried_len() < limit {
+            full.player.inventory.add_carried("instant_rice", 0);
+        }
+        let view = full.perform_action("shore_fishing").unwrap();
+        assert!(view.latest_events.iter().any(|entry| {
+            entry
+                .text
+                .ends_with("한 마리를 낚았지만 가방이 가득 차 두고 왔다.")
+        }));
+        assert!(
+            !view
+                .latest_events
+                .iter()
+                .any(|entry| entry.text.contains("개는 두고 왔다"))
+        );
     }
 }

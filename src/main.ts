@@ -53,6 +53,7 @@ const ui = {
   vitals: requireElement<HTMLUListElement>("vitals"),
   equipment: requireElement<HTMLUListElement>("equipment"),
   minimap: requireElement<SVGSVGElement>("minimap"),
+  story: requireElement<HTMLElement>("story"),
   banner: requireElement<HTMLParagraphElement>("status-banner"),
   sceneTitle: requireElement<HTMLHeadingElement>("scene-title"),
   sceneZone: requireElement<HTMLSpanElement>("scene-zone"),
@@ -96,14 +97,29 @@ const saveTimeFormatter = new Intl.DateTimeFormat("ko-KR", {
 });
 
 let busy = false;
-/** 숫자 키 단축키 순서대로 놓인 선택지 버튼. */
+/** 직전 렌더링의 장소 id. 장소가 바뀔 때만 본문 스크롤을 맨 위로 올린다. */
+let lastLocationId: string | null = null;
+/** 모든 선택지 버튼(busy 잠금 제어용). */
 let choiceButtons: HTMLButtonElement[] = [];
+/** 숫자 키 1~9 단축키 순서대로 놓인 실행 가능한 선택지 버튼. */
+let shortcutButtons: HTMLButtonElement[] = [];
 /** 착용·해제 버튼. 숫자 키를 쓰지 않는다. */
 let inventoryButtons: HTMLButtonElement[] = [];
 /** 수면 버튼. 숫자 키를 쓰지 않는다. */
 let sleepButtons: HTMLButtonElement[] = [];
 /** 저장 화면 슬롯 버튼. */
 let saveButtons: HTMLButtonElement[] = [];
+
+function objectParticle(name: string): string {
+  if (name.length === 0) {
+    return "을(를)";
+  }
+  const code = name.charCodeAt(name.length - 1);
+  if (code < 0xac00 || code > 0xd7a3) {
+    return "을(를)";
+  }
+  return (code - 0xac00) % 28 === 0 ? "를" : "을";
+}
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -431,8 +447,9 @@ function renderSaveList(entries: SaveSlotEntry[]): void {
         if (entry.state !== "valid") {
           return;
         }
+        const label = slotLabel(entry.slot);
         askSaveConfirm(
-          `${slotLabel(entry.slot)}을(를) 불러올까요? 현재 진행(자동 저장)은 대체됩니다.`,
+          `${label}${objectParticle(label)} 불러올까요? 현재 진행(자동 저장)은 대체됩니다.`,
           async () => {
             const ok = await runCommand(() =>
               invoke<CommandResult>("load_save", { slot: entry.slot }),
@@ -585,15 +602,19 @@ function carriedRow(item: ItemView): HTMLLIElement {
   row.append(text);
   if (item.canEquip) {
     row.append(
-      inventoryButton("착용", `${item.name}을(를) 입는다. 1분이 걸린다.`, () =>
-        invoke<CommandResult>("equip_item", { uid: item.uid }),
+      inventoryButton(
+        "착용",
+        `${item.name}${objectParticle(item.name)} 입는다. 1분이 걸린다.`,
+        () => invoke<CommandResult>("equip_item", { uid: item.uid }),
       ),
     );
   }
   if (item.canStore) {
     row.append(
-      inventoryButton("보관함에 넣기", `${item.name}을(를) 집 보관함에 넣는다. 1분이 걸린다.`, () =>
-        invoke<CommandResult>("store_item", { uid: item.uid }),
+      inventoryButton(
+        "보관함에 넣기",
+        `${item.name}${objectParticle(item.name)} 집 보관함에 넣는다. 1분이 걸린다.`,
+        () => invoke<CommandResult>("store_item", { uid: item.uid }),
       ),
     );
   }
@@ -611,7 +632,7 @@ function storedRow(item: StoredItemView): HTMLLIElement {
   row.append(text);
   const button = inventoryButton(
     "꺼내기",
-    `${item.name}을(를) 집 보관함에서 꺼낸다. 1분이 걸린다.`,
+    `${item.name}${objectParticle(item.name)} 집 보관함에서 꺼낸다. 1분이 걸린다.`,
     () => invoke<CommandResult>("take_item", { uid: item.uid }),
   );
   if (!item.canTake) {
@@ -680,8 +701,10 @@ function renderInventory(view: GameView): void {
     ...removable.map((slot) => {
       const row = element("li", "unequip-line");
       row.append(
-        inventoryButton(`${slot.slotLabel} 벗기`, `${slot.name}을(를) 벗어 가방에 넣는다. 1분이 걸린다.`, () =>
-          invoke<CommandResult>("unequip_item", { slot: slot.slot }),
+        inventoryButton(
+          `${slot.slotLabel} 벗기`,
+          `${slot.name}${objectParticle(slot.name)} 벗어 가방에 넣는다. 1분이 걸린다.`,
+          () => invoke<CommandResult>("unequip_item", { slot: slot.slot }),
         ),
       );
       return row;
@@ -750,13 +773,19 @@ interface Choice {
 }
 
 function createChoice(choice: Choice): HTMLLIElement {
-  const index = choiceButtons.length + 1;
   const item = document.createElement("li");
   const button = element("button", "choice");
   button.type = "button";
   button.title = choice.hint;
 
-  const key = element("span", "choice-key", index <= 9 ? String(index) : "");
+  let shortcut = "";
+  if (!choice.locked) {
+    shortcutButtons.push(button);
+    if (shortcutButtons.length <= 9) {
+      shortcut = String(shortcutButtons.length);
+    }
+  }
+  const key = element("span", "choice-key", shortcut);
   const label = element("span", "choice-label", choice.label);
   const meta = element("span", "choice-meta", choice.meta);
   if (choice.warning) {
@@ -863,6 +892,7 @@ ui.sleepOverlay.addEventListener("click", (event) => {
 
 function renderChoices(view: GameView): void {
   choiceButtons = [];
+  shortcutButtons = [];
 
   const actionItems: HTMLLIElement[] = [];
   if (view.sleepOptions.length > 0) {
@@ -888,6 +918,16 @@ function renderChoices(view: GameView): void {
         meta: "시간이 들지 않는다",
         hint: "보건소에서 나가 다시 움직일 수 있게 된다.",
         run: () => invoke<CommandResult>("leave_hospital"),
+      }),
+    );
+  }
+  if (view.status === "deceased") {
+    actionItems.push(
+      createChoice({
+        label: "새 게임",
+        meta: "처음부터 다시 시작",
+        hint: "자동 저장을 덮어쓰고 새 게임을 시작한다. 수동 슬롯은 유지된다.",
+        run: () => invoke<CommandResult>("new_game", { seed: null }),
       }),
     );
   }
@@ -939,6 +979,12 @@ function render(view: GameView): void {
   renderLatest(view.latestEvents, view.latestChanges);
   renderChoices(view);
   renderHistory(view.log);
+
+  if (lastLocationId !== null && lastLocationId !== view.location.id) {
+    ui.story.scrollTop = 0;
+    window.scrollTo(0, 0);
+  }
+  lastLocationId = view.location.id;
 }
 
 // 명령 실행
@@ -1030,7 +1076,7 @@ document.addEventListener("keydown", (event) => {
   if (Number.isNaN(index) || index < 1 || index > 9) {
     return;
   }
-  const button = choiceButtons[index - 1];
+  const button = shortcutButtons[index - 1];
   if (button && !button.disabled) {
     event.preventDefault();
     button.click();
