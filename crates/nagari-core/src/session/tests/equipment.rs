@@ -174,6 +174,8 @@ fn exposed_comfort_target_follows_the_formula() {
     let mut session = session(17);
     assert_eq!(session.comfort_target(), 50);
 
+    // 체온 공식이 관심사이므로 해풍 추위는 끈다.
+    session.sea.current = crate::sea::SeaState::Calm;
     set_weather_tenths(&mut session, WeatherKind::Clear, 100);
     session.location = "breakwater".to_string();
     let warmth = session.player.inventory.warmth_sum(&session.items);
@@ -250,7 +252,12 @@ fn weather_log_only_when_kind_actually_changes() {
 
     session.advance_minutes(1);
     assert_eq!(session.weather.kind, WeatherKind::Rain);
-    assert_eq!(session.log.len(), log_len, "같은 날씨면 로그가 없어야 한다");
+    assert!(
+        !session.log[log_len..]
+            .iter()
+            .any(|entry| entry.text.starts_with("날씨가 바뀌었다")),
+        "같은 날씨면 날씨 로그가 없어야 한다"
+    );
     assert!(
         !session
             .latest_changes
@@ -262,8 +269,12 @@ fn weather_log_only_when_kind_actually_changes() {
     session.minutes_until_weather_change = 1;
     session.advance_minutes(1);
     assert_eq!(session.weather.kind, WeatherKind::Rain);
-    assert_eq!(session.log.len(), log_len + 1);
-    assert!(session.log.last().unwrap().text.contains("날씨가 바뀌었다"));
+    assert!(
+        session.log[log_len..]
+            .iter()
+            .any(|entry| entry.text.starts_with("날씨가 바뀌었다")),
+        "날씨가 바뀌면 날씨 로그가 남아야 한다"
+    );
 }
 
 #[test]

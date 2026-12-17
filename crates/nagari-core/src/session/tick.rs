@@ -35,6 +35,14 @@ impl GameSession {
         {
             target -= comfort.rain_without_coat_penalty;
         }
+        // 여기까지 왔으면 노출 상태다. 해안·바다 장소는 바다 날씨만큼 더 춥다.
+        if self
+            .world
+            .location(&self.location)
+            .is_some_and(|def| def.coastal || def.sea)
+        {
+            target -= self.sea_def.wind_chill(self.sea.current);
+        }
         target.clamp(0, 100)
     }
 
@@ -46,7 +54,7 @@ impl GameSession {
     }
 
     /// 1분을 보낸다. 구간 [t, t+1)의 낮·밤은 t 기준으로 정한 뒤 시계를
-    /// 밀고 날씨·기존 스탯·생리·부재를 순서대로 처리한 뒤 도난과 금융을 차례로 정산한다.
+    /// 밀고 날씨·기존 스탯·생리·부재를 순서대로 처리한 뒤 도난·금융·배 수리를 차례로 정산한다.
     pub(super) fn tick_minute(&mut self, asleep: bool, sleep_recovery_rate: u32) {
         let night = self.solar.is_night(&self.clock);
         let traveling = self.traveling;
@@ -57,6 +65,7 @@ impl GameSession {
         self.tick_absence(night, traveling);
         self.settle_theft_if_sunrise();
         self.tick_finance();
+        self.settle_boat_repair();
     }
 
     /// 생체리듬과 피로를 1분치 바꾼다. 낮·밤은 분이 시작되던 때 기준이다.
@@ -189,6 +198,23 @@ impl GameSession {
             );
             self.push_log(LogKind::Weather, text);
         }
+        // 바다는 날씨와 같은 칸에 맞춰 바뀐다. 자정에는 바뀐 칸부터 예보를 다시 정한다.
+        let sea_changed =
+            self.sea
+                .advance_slot(&mut self.rng, &self.sea_def, &self.clock, self.weather.kind);
+        if self.clock.hour == 0 && self.clock.minute == 0 {
+            self.sea.refresh_forecast(
+                &mut self.rng,
+                &self.sea_def,
+                &self.climate,
+                &self.clock,
+                &self.weather,
+            );
+        }
+        if sea_changed {
+            let text = format!("바다 날씨가 바뀌었다: {}.", self.sea.current.label());
+            self.push_log(LogKind::Weather, text);
+        }
     }
 
     pub(super) fn tick_vitals(&mut self) {
@@ -306,6 +332,10 @@ impl GameSession {
             return;
         }
 
+        let was_at_sea = self
+            .world
+            .location(&self.location)
+            .is_some_and(|def| def.sea);
         let dice = self.rng.roll_percent(SURVIVAL_CHANCE_PERCENT);
         if dice.success {
             self.status = GameStatus::Hospitalized;
@@ -333,6 +363,12 @@ impl GameSession {
                     "쓰러진 채로 {place}에 실려 갔지만 끝내 눈을 뜨지 못했다. 생존 판정 {}%, 판정 {}.",
                     dice.chance, dice.roll
                 ),
+            );
+        }
+        if was_at_sea {
+            self.push_log(
+                LogKind::System,
+                "이웃이 빈 배를 어선 선착장까지 끌고 와 주었다.".to_string(),
             );
         }
     }

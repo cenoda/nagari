@@ -12,6 +12,7 @@ pub mod item;
 pub mod player;
 pub mod rng;
 pub mod save;
+pub mod sea;
 pub mod session;
 pub mod solar;
 pub mod time;
@@ -27,10 +28,11 @@ pub use item::{ITEM_SLOTS, Inventory, ItemDef, ItemInstance, ItemSlot, Items, St
 pub use player::{Player, PlayerGender, VitalKind, VitalLevel, Vitals};
 pub use rng::RngState;
 pub use save::{SAVE_FORMAT, SAVE_VERSION, SaveError, SaveFile, SaveState, SaveSummary};
+pub use sea::{BoatState, BoatStatus, ForecastSummary, SeaDef, SeaState, SeaWeatherState};
 pub use session::{
-    ActionView, BranchView, ChangeTone, ChangeView, DEFAULT_SEED, ExitView, FinanceView,
-    GameSession, GameStatus, GameView, ItemView, SessionError, SleepOptionView, SlotView,
-    StorageView, StoredItemView, VitalView,
+    ActionView, BoatView, BranchView, ChangeTone, ChangeView, DEFAULT_SEED, ExitView, FerryView,
+    FinanceView, GameSession, GameStatus, GameView, HarborBoardView, ItemView, RepairView, SeaView,
+    SessionError, SleepOptionView, SlotView, StorageView, StoredItemView, VitalView,
 };
 pub use solar::{SolarTerm, SolarTerms};
 pub use time::{Date, GameDateTime, Season};

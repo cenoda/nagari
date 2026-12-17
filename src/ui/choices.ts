@@ -49,17 +49,24 @@ function actionChoice(action: ActionView): Choice {
 
 function exitChoice(exit: ExitView, currentZone: string): Choice {
   const slower = exit.estimatedMinutes > exit.baseMinutes;
+  const locked = exit.lockedReason !== null;
   const meta = [`${exit.estimatedMinutes}분`];
   if (exit.zoneName !== currentZone) {
     meta.unshift(exit.zoneName);
   }
+  if (exit.fuelCostKrw !== null) {
+    meta.push(`유류비 ${moneyFormatter.format(exit.fuelCostKrw)}원`);
+  }
   return {
     label: exit.name,
     meta: meta.join(" · "),
-    hint: slower
-      ? `평소 ${exit.baseMinutes}분 걸리는 길이 지금은 ${exit.estimatedMinutes}분 걸린다.`
-      : `${exit.zoneName} ${exit.name}`,
-    warning: slower ? `평소 ${exit.baseMinutes}분` : undefined,
+    hint: locked
+      ? (exit.lockedReason ?? "")
+      : slower
+        ? `평소 ${exit.baseMinutes}분 걸리는 길이 지금은 ${exit.estimatedMinutes}분 걸린다.`
+        : `${exit.zoneName} ${exit.name}`,
+    warning: locked ? exit.lockedReason ?? undefined : slower ? `평소 ${exit.baseMinutes}분` : undefined,
+    locked,
     run: () => invoke<CommandResult>("perform_travel", { targetLocationId: exit.locationId }),
   };
 }

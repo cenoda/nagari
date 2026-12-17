@@ -12,6 +12,7 @@ use crate::balance::Balance;
 use crate::climate::{ClimateNormals, MonthClimate};
 use crate::finance::FinanceDef;
 use crate::item::{ItemDef, Items, StarterItem};
+use crate::sea::SeaDef;
 use crate::solar::{SolarTerm, SolarTerms};
 use crate::world::{LocationDef, World, ZoneDef};
 
@@ -76,6 +77,7 @@ pub struct Content {
     pub climate: ClimateNormals,
     pub balance: Balance,
     pub finance: FinanceDef,
+    pub sea: SeaDef,
 }
 
 /// 콘텐츠 로딩 오류.
@@ -118,12 +120,14 @@ impl Content {
         let balance: Balance = parse("balance.json", &balance_json)?;
         let finance_json = read_file(dir, "finance.json")?;
         let finance: FinanceDef = parse("finance.json", &finance_json)?;
+        let sea_json = read_file(dir, "sea.json")?;
+        let sea: SeaDef = parse("sea.json", &sea_json)?;
         Self::from_json_with_rules(
-            &zones, &locations, &actions, &items, &solar, &climate, balance, finance,
+            &zones, &locations, &actions, &items, &solar, &climate, balance, finance, sea,
         )
     }
 
-    /// JSON 문자열에서 콘텐츠를 만든다. 난이도와 금융 수치는 기본값을 쓴다.
+    /// JSON 문자열에서 콘텐츠를 만든다. 난이도·금융·바다 수치는 기본값을 쓴다.
     pub fn from_json(
         zones_json: &str,
         locations_json: &str,
@@ -141,10 +145,11 @@ impl Content {
             climate_json,
             Balance::default(),
             FinanceDef::default(),
+            SeaDef::default(),
         )
     }
 
-    /// JSON 문자열과 난이도·금융 수치에서 콘텐츠를 만든다.
+    /// JSON 문자열과 난이도·금융·바다 수치에서 콘텐츠를 만든다.
     #[allow(clippy::too_many_arguments)]
     pub fn from_json_with_rules(
         zones_json: &str,
@@ -155,6 +160,7 @@ impl Content {
         climate_json: &str,
         balance: Balance,
         finance: FinanceDef,
+        sea: SeaDef,
     ) -> Result<Self, ContentError> {
         let zones: ZonesFile = parse("zones.json", zones_json)?;
         let locations: LocationsFile = parse("locations.json", locations_json)?;
@@ -172,6 +178,7 @@ impl Content {
         .map_err(ContentError::Validation)?;
         balance.validate().map_err(ContentError::Validation)?;
         finance.validate().map_err(ContentError::Validation)?;
+        sea.validate().map_err(ContentError::Validation)?;
 
         let world = World::new(
             zones.zones,
@@ -345,6 +352,40 @@ impl Content {
                     )));
                 }
             }
+            if action.catch_count_min < 1 {
+                return Err(ContentError::Validation(format!(
+                    "행동 '{}'의 어획 횟수 하한이 1 미만이다",
+                    action.id
+                )));
+            }
+            if action.catch_count_max < action.catch_count_min {
+                return Err(ContentError::Validation(format!(
+                    "행동 '{}'의 어획 횟수 상한이 하한보다 작다",
+                    action.id
+                )));
+            }
+            if !action.broadcast_windows.is_empty()
+                && (action.opens_at_hour.is_some() || action.closes_at_hour.is_some())
+            {
+                return Err(ContentError::Validation(format!(
+                    "행동 '{}'은(는) 영업 시각과 방송 시간대를 함께 가질 수 없다",
+                    action.id
+                )));
+            }
+            for (opens, closes) in &action.broadcast_windows {
+                if *opens > 23 || *closes > 23 {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'의 방송 시간대가 0~23 범위를 벗어났다",
+                        action.id
+                    )));
+                }
+                if opens >= closes {
+                    return Err(ContentError::Validation(format!(
+                        "행동 '{}'의 방송 여는 시각({opens})이 닫는 시각({closes})보다 앞서지 않는다",
+                        action.id
+                    )));
+                }
+            }
         }
 
         Ok(Self {
@@ -355,6 +396,7 @@ impl Content {
             climate,
             balance,
             finance,
+            sea,
         })
     }
 
@@ -952,6 +994,7 @@ mod tests {
                 &climate(),
                 bad,
                 FinanceDef::default(),
+                SeaDef::default(),
             ),
             Err(ContentError::Validation(_))
         ));
@@ -1033,6 +1076,59 @@ mod tests {
                     ContentError::Validation(_)
                 ),
                 "{opens}~{closes} 시각은 거부되어야 한다"
+            );
+        }
+    }
+
+    fn with_action_fragment(fragment: &str) -> String {
+        ACTIONS.replace(
+            "\"chance_modifiers\": [",
+            &format!("{fragment}\n                \"chance_modifiers\": ["),
+        )
+    }
+
+    #[test]
+    fn sea_action_fields_default_and_validate() {
+        let content =
+            Content::from_json(ZONES, LOCATIONS, ACTIONS, ITEMS, &solar(), &climate()).unwrap();
+        let def = content.action("rest").unwrap();
+        assert_eq!(def.catch_count_min, 1);
+        assert_eq!(def.catch_count_max, 1);
+        assert!(!def.sea_affected);
+        assert!(def.broadcast_windows.is_empty());
+
+        let valid = with_action_fragment(
+            "\"catch_count_min\": 2,\n                \"catch_count_max\": 3,\n                \"sea_affected\": true,\n                \"broadcast_windows\": [[7, 9], [19, 21]],",
+        );
+        let content =
+            Content::from_json(ZONES, LOCATIONS, &valid, ITEMS, &solar(), &climate()).unwrap();
+        let def = content.action("rest").unwrap();
+        assert_eq!(def.catch_count_min, 2);
+        assert_eq!(def.catch_count_max, 3);
+        assert!(def.sea_affected);
+        assert_eq!(def.broadcast_windows, vec![(7, 9), (19, 21)]);
+        assert!(def.is_open_at(8));
+        assert!(!def.is_open_at(10));
+        assert_eq!(
+            def.closed_reason(10).as_deref(),
+            Some("예보 방송 시간이 아니다 (07–09, 19–21시)")
+        );
+
+        for fragment in [
+            "\"catch_count_min\": 0,",
+            "\"catch_count_min\": 3,\n                \"catch_count_max\": 2,",
+            "\"broadcast_windows\": [[9, 7]],",
+            "\"broadcast_windows\": [[8, 24]],",
+            "\"broadcast_windows\": [[8, 9]],\n                \"opens_at_hour\": 8,\n                \"closes_at_hour\": 18,",
+        ] {
+            let broken = with_action_fragment(fragment);
+            assert!(
+                matches!(
+                    Content::from_json(ZONES, LOCATIONS, &broken, ITEMS, &solar(), &climate())
+                        .unwrap_err(),
+                    ContentError::Validation(_)
+                ),
+                "잘못된 바다 행동 값은 거부되어야 한다: {fragment}"
             );
         }
     }

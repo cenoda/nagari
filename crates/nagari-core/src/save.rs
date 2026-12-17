@@ -13,6 +13,7 @@ use crate::finance::FinanceState;
 use crate::item::{ITEM_SLOTS, ItemInstance, ItemSlot};
 use crate::player::Player;
 use crate::rng::{CoreRng, RngState};
+use crate::sea::{BoatState, BoatStatus, SeaWeatherState};
 use crate::session::{ChangeView, GameSession, GameStatus, LogEntry, RHYTHM_INITIAL, RHYTHM_MAX};
 use crate::time::{GameDateTime, TimeError};
 use crate::weather::Weather;
@@ -79,6 +80,12 @@ pub struct SaveState {
     /// 수협 통장과 배 대출. 옛날 세이브에는 없어 불러온 날짜로 새로 만든다.
     #[serde(default)]
     pub(crate) finance: Option<FinanceState>,
+    /// 바다 날씨 상태. 옛날 세이브에는 없어 불러올 때 정한다.
+    #[serde(default)]
+    pub(crate) sea: Option<SeaWeatherState>,
+    /// 배 수리 상태. 옛날 세이브에는 없어 고장으로 둔다.
+    #[serde(default)]
+    pub(crate) boat: BoatState,
 }
 
 /// 옛날 세이브에 없는 체온 피해 주기 기본값.
@@ -156,6 +163,10 @@ pub enum SaveError {
     InvalidDietState,
     /// 통장·대출 기록이 서로 맞지 않는다.
     InvalidFinanceState,
+    /// 바다 날씨 기록이 서로 맞지 않는다.
+    InvalidSeaState,
+    /// 배 수리 기록이 서로 맞지 않는다.
+    InvalidBoatState,
 }
 
 impl fmt::Display for SaveError {
@@ -221,6 +232,12 @@ impl fmt::Display for SaveError {
             }
             SaveError::InvalidFinanceState => {
                 write!(f, "세이브의 통장·대출 기록이 올바르지 않다")
+            }
+            SaveError::InvalidSeaState => {
+                write!(f, "세이브의 바다 날씨 기록이 올바르지 않다")
+            }
+            SaveError::InvalidBoatState => {
+                write!(f, "세이브의 배 수리 기록이 올바르지 않다")
             }
         }
     }
@@ -300,6 +317,8 @@ impl GameSession {
                 night_away_minutes: self.night_away_minutes,
                 action_cooldowns: self.action_cooldowns.clone(),
                 finance: Some(self.finance.clone()),
+                sea: Some(self.sea.clone()),
+                boat: self.boat,
             },
         }
     }
@@ -451,8 +470,27 @@ impl GameSession {
             }
         }
 
+        if state.sea.as_ref().is_some_and(|sea| !sea.is_consistent()) {
+            return Err(SaveError::InvalidSeaState);
+        }
+        if let BoatStatus::InRepair { ready_on } = state.boat.status
+            && !ready_on.is_valid()
+        {
+            return Err(SaveError::InvalidBoatState);
+        }
+
         let rng = CoreRng::from_state(state.rng);
         state.weather.migrate_legacy(&content.climate, &state.clock);
+        // 바다 기록이 없던 옛날 세이브는 주 난수 흐름을 건드리지 않고 정한다.
+        let sea = state.sea.unwrap_or_else(|| {
+            SeaWeatherState::from_legacy(
+                state.seed,
+                &content.sea,
+                &content.climate,
+                &state.clock,
+                &state.weather,
+            )
+        });
         // 체온 주기가 60분이던 예전 세이브도 현재 주기로 맞춘다.
         state.temperature_tick = state
             .temperature_tick
@@ -474,6 +512,9 @@ impl GameSession {
             climate: content.climate,
             balance: content.balance,
             finance_def: content.finance,
+            sea_def: content.sea,
+            sea,
+            boat: state.boat,
             player: state.player,
             clock: state.clock,
             turn: state.turn,
@@ -1325,6 +1366,8 @@ mod tests {
         loaded.location = "breakwater".to_string();
         loaded.clock = GameDateTime::new(2007, 3, 1, 12, 0).unwrap();
         loaded.minutes_until_weather_change = 10_000;
+        // 기술 상한이 관심사이므로 바다는 잔잔하게 둔다(폭풍이면 낚시가 막힌다).
+        loaded.sea.current = crate::sea::SeaState::Calm;
         {
             let def = loaded
                 .actions

@@ -1,0 +1,9 @@
+# Phase 9 implementation prompt
+
+Implement NAGARI Phase 9 in this repository. This instruction approves the draft in phase/phase-9/spec.md and tasks.md for implementation.
+
+Read AGENTS.md, design.md, todo.md and both Phase 9 documents first. Check the working tree and preserve unrelated changes. Mark Phase 9 in progress in phase/phase-9/spec.md, tasks.md and design.md, and keep the phase summary synchronized. Work through tasks.md in order, including tests, shell, CLI, UI, smoke playtest and balance verification. Deliver working code in this turn.
+
+Keep all simulation, sea weather, forecast, boat repair, travel gating, validation and display decisions in nagari-core under a dedicated sea module (avoid bloating session/). Use bundled JSON (content/sea.json plus locations.json and actions.json extensions), thin Tauri commands with autosave, and vanilla TypeScript (add src/ui/sea.ts instead of crowding main.ts). Preserve v1 save compatibility and deterministic replay. Keep FinanceState.boat_owned as the single source of truth for boat ownership, ensure players at sea can always return to harbor even if weather worsens or the boat is sold at 16:30, and handle multi-fish catch overflow cleanly. Do not add tides, village PA broadcasts, new fish species, bait/rods, ferry travel or later-phase features. Follow the repository language rules and size guidelines. Ask only if a conflict requires a product decision.
+
+Run `cargo fmt --all`, `cargo check --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `pnpm build` and `pnpm playtest:smoke`. Update the checklist and design.md from actual results, add the manual acceptance checklist to todo.md, and report in Korean with changes, checks, balance numbers, remaining risks and a short manual playthrough. Leave human acceptance open until confirmed.

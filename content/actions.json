@@ -270,6 +270,7 @@
       "location_id": "breakwater",
       "description": "테트라포드 끝에 자리를 잡고 낚싯대를 드리운다.",
       "outdoor": true,
+      "sea_affected": true,
       "base_minutes": 120,
       "base_success_chance": 45,
       "chance_modifiers": [
@@ -855,6 +856,88 @@
         "message": "감성돔 지리가 싱겁게 끓었다. 귀한 생선이 아깝다.",
         "hunger": -21,
         "stress": 2
+      }
+    },
+    {
+      "id": "watch_weather_forecast",
+      "name": "일기예보 듣기",
+      "location_id": "home",
+      "description": "TV와 라디오에서 나오는 정시 일기예보를 챙겨 듣는다.",
+      "outdoor": false,
+      "base_minutes": 5,
+      "base_success_chance": 100,
+      "broadcast_windows": [[7, 9], [12, 13], [19, 21]],
+      "chance_modifiers": [],
+      "success": {
+        "message": "라디오에서 아나운서의 목소리가 흘러나온다. 내일 바다 얘기부터 귀를 기울였다."
+      },
+      "failure": {
+        "message": "라디오에서 아나운서의 목소리가 흘러나온다. 내일 바다 얘기부터 귀를 기울였다."
+      }
+    },
+    {
+      "id": "near_sea_fishing",
+      "name": "앞바다 배 낚시",
+      "location_id": "near_sea",
+      "description": "앞바다 어장에 닻을 내리고 낚싯대를 드리운다.",
+      "outdoor": true,
+      "sea_affected": true,
+      "base_minutes": 120,
+      "base_success_chance": 55,
+      "chance_modifiers": [
+        { "source": "skill:fishing", "per_point": 5 },
+        { "source": "trait:sea_legs", "per_point": 5 }
+      ],
+      "catch_count_min": 2,
+      "catch_count_max": 3,
+      "catch_table": [
+        { "id": "halfbeak", "weight": 30, "skill_bonus": -2 },
+        { "id": "rockfish", "weight": 45, "skill_bonus": 1 },
+        { "id": "black_rockfish", "weight": 22, "skill_bonus": 2 },
+        { "id": "black_sea_bream", "weight": 8, "skill_bonus": 1 }
+      ],
+      "success": {
+        "message": "어군이 배 밑을 지나간다. 낚싯대를 걷어 올릴 때마다 묵직하다.",
+        "stress": -2,
+        "skill_gain": { "id": "fishing", "amount": 1 }
+      },
+      "failure": {
+        "message": "고기가 물지 않는다. 파도에 배만 흔들렸다.",
+        "stress": 3,
+        "pain": 2
+      }
+    },
+    {
+      "id": "open_sea_fishing",
+      "name": "먼바다 배 낚시",
+      "location_id": "open_sea",
+      "description": "먼바다 어장에서 대물을 노리고 낚싯대를 드리운다.",
+      "outdoor": true,
+      "sea_affected": true,
+      "base_minutes": 150,
+      "base_success_chance": 45,
+      "chance_modifiers": [
+        { "source": "skill:fishing", "per_point": 5 },
+        { "source": "trait:sea_legs", "per_point": 5 }
+      ],
+      "catch_count_min": 3,
+      "catch_count_max": 5,
+      "catch_table": [
+        { "id": "halfbeak", "weight": 10, "skill_bonus": -1 },
+        { "id": "rockfish", "weight": 30, "skill_bonus": 0 },
+        { "id": "black_rockfish", "weight": 38, "skill_bonus": 2 },
+        { "id": "black_sea_bream", "weight": 22, "skill_bonus": 2 }
+      ],
+      "success": {
+        "message": "먼바다 대물이 묵직하게 올라온다. 팔이 후들거리지만 입꼬리가 올라간다.",
+        "stress": -2,
+        "pain": 2,
+        "skill_gain": { "id": "fishing", "amount": 2 }
+      },
+      "failure": {
+        "message": "먼바다는 쉽게 주지 않는다. 빈 낚싯대만 파도에 흔들렸다.",
+        "stress": 5,
+        "pain": 4
       }
     }
   ]

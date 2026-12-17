@@ -39,6 +39,7 @@
           <ul id="vitals" class="vitals"></ul>
           <h2 class="panel-heading">수협</h2>
           <ul id="finance-summary" class="finance-list" aria-label="통장과 대출"></ul>
+          <p id="boat-status" class="boat-status" aria-label="배 상태"></p>
           <h2 class="panel-heading">착용</h2>
           <ul id="equipment" class="equipment" aria-label="착용한 물건"></ul>
           <svg id="minimap" class="minimap" viewBox="0 0 200 150" role="img" aria-label="미니맵"></svg>
@@ -55,6 +56,19 @@
             <h1 id="scene-title" class="place-name">—</h1>
             <p id="location-description" class="place-description"></p>
           </header>
+
+          <section id="harbor-board" aria-label="항구 날씨 게시판" hidden>
+            <h2 class="choices-heading">항구 날씨 게시판</h2>
+            <ul id="harbor-board-list" class="finance-list"></ul>
+          </section>
+          <p id="ferry-notice" class="ferry-notice" hidden></p>
+          <section id="boat-repair" aria-label="배 수리" hidden>
+            <h2 class="choices-heading">배 수리</h2>
+            <p id="repair-closed" class="bank-closed" hidden></p>
+            <ul id="repair-details" class="finance-list bank-details"></ul>
+            <p id="repair-blocked" class="bank-note" hidden></p>
+            <button id="repair-boat-button" type="button" class="item-button">수리 맡기기</button>
+          </section>
 
           <section class="latest" aria-live="polite">
             <ul id="latest-events" class="latest-events"></ul>

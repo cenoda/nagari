@@ -16,6 +16,7 @@ pub enum Command {
     BankDeposit(i64),
     BankWithdraw(i64),
     BankRepay(i64),
+    Repair,
     LeaveHospital,
     New(Option<u64>),
     Save(String),
@@ -98,6 +99,10 @@ pub fn parse_command(line: &str) -> Result<Option<Command>, String> {
             let amount = parse_i64(token, "금액")?;
             Ok(Some(Command::BankRepay(amount)))
         }
+        "repair" => {
+            ensure_no_args(&cmd, rest)?;
+            Ok(Some(Command::Repair))
+        }
         "leave_hospital" | "discharge" => {
             ensure_no_args(&cmd, rest)?;
             Ok(Some(Command::LeaveHospital))
@@ -148,6 +153,7 @@ pub const fn help_text() -> &'static str {
   bank-deposit <amount>   수협 창구에서 통장에 넣기
   bank-withdraw <amount>  수협 창구에서 통장의 돈 찾기
   repay <amount>          수협 창구에서 빚 갚기
+  repair                  선박 수리소에서 배 수리 맡기기
   leave_hospital          보건소에서 퇴원 (별칭: discharge)
   new [seed]              새 게임 시작 (시드 생략 시 기본 시드)
   save <path>             현재 상태를 세이브 JSON으로 저장
@@ -268,6 +274,7 @@ mod tests {
             parse_command("repay 500").unwrap(),
             Some(Command::BankRepay(500))
         );
+        assert_eq!(parse_command("repair").unwrap(), Some(Command::Repair));
         assert_eq!(
             parse_command("leave_hospital").unwrap(),
             Some(Command::LeaveHospital)

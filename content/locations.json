@@ -122,6 +122,8 @@
       "description": "여객선 부두. 매표소 창문에 오늘의 결항 여부가 적힌 종이가 붙어 있다.",
       "map": { "x": 7, "y": 9 },
       "sheltered": false,
+      "coastal": true,
+      "ferry_pier": true,
       "connections": [
         { "to": "post_office", "base_minutes": 10, "outdoor": true },
         { "to": "fishing_dock", "base_minutes": 3, "outdoor": true }
@@ -134,11 +136,14 @@
       "description": "어선 선착장. 새벽 조업을 마친 배들이 밧줄을 풀어 둔 채 흔들리고, 그물이 널려 있다.",
       "map": { "x": 5, "y": 10 },
       "sheltered": false,
+      "coastal": true,
+      "weather_board": true,
       "connections": [
         { "to": "passenger_pier", "base_minutes": 3, "outdoor": true },
         { "to": "auction_house", "base_minutes": 2, "outdoor": true },
         { "to": "shipyard", "base_minutes": 4, "outdoor": true },
-        { "to": "breakwater", "base_minutes": 6, "outdoor": true }
+        { "to": "breakwater", "base_minutes": 6, "outdoor": true },
+        { "to": "near_sea", "base_minutes": 25, "outdoor": true, "sea_travel": true }
       ]
     },
     {
@@ -149,6 +154,7 @@
       "map": { "x": 4, "y": 12 },
       "sheltered": true,
       "bank_branch": true,
+      "weather_board": true,
       "connections": [
         { "to": "fishing_dock", "base_minutes": 2, "outdoor": true }
       ]
@@ -160,6 +166,7 @@
       "description": "선박 수리소. 거대한 배 한 척이 받침대 위에 올라가 있고, 용접 불빛이 간헐적으로 번뜩인다.",
       "map": { "x": 3, "y": 10 },
       "sheltered": true,
+      "boat_repair": true,
       "connections": [
         { "to": "fishing_dock", "base_minutes": 4, "outdoor": true }
       ]
@@ -171,8 +178,34 @@
       "description": "방파제. 테트라포드 사이로 파도가 부서지고, 끝머리에는 낚싯대를 세운 사람들이 드문드문 서 있다.",
       "map": { "x": 7, "y": 12 },
       "sheltered": false,
+      "coastal": true,
       "connections": [
         { "to": "fishing_dock", "base_minutes": 6, "outdoor": true }
+      ]
+    },
+    {
+      "id": "near_sea",
+      "zone_id": "sea",
+      "name": "앞바다",
+      "description": "선착장에서 배로 조금 나간 연안 어장. 방파제가 손바닥만 해질 때까지 나가면 갈매기 대신 바람 소리만 남는다.",
+      "map": { "x": 8, "y": 14 },
+      "sheltered": false,
+      "sea": true,
+      "connections": [
+        { "to": "fishing_dock", "base_minutes": 25, "outdoor": true, "sea_travel": true },
+        { "to": "open_sea", "base_minutes": 35, "outdoor": true, "sea_travel": true }
+      ]
+    },
+    {
+      "id": "open_sea",
+      "zone_id": "sea",
+      "name": "먼바다",
+      "description": "수평선만 보이는 원양 어장. 파도가 배 밑을 통째로 들어 올렸다가 내려놓는다.",
+      "map": { "x": 10, "y": 17 },
+      "sheltered": false,
+      "sea": true,
+      "connections": [
+        { "to": "near_sea", "base_minutes": 35, "outdoor": true, "sea_travel": true }
       ]
     }
   ]

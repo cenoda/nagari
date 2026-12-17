@@ -399,6 +399,18 @@ fn bank_repay(state: tauri::State<'_, AppState>, amount: i64) -> Result<CommandR
     })
 }
 
+/// 배를 수리소에 맡긴다.
+#[tauri::command]
+fn repair_boat(state: tauri::State<'_, AppState>) -> Result<CommandResult, String> {
+    let mut session = state.session.lock().map_err(|error| error.to_string())?;
+    let view = session.repair_boat().map_err(|error| error.to_string())?;
+    let autosave_error = try_autosave(&state.save_dir, &session);
+    Ok(CommandResult {
+        view,
+        autosave_error,
+    })
+}
+
 /// 보건소 퇴원.
 #[tauri::command]
 fn leave_hospital(state: tauri::State<'_, AppState>) -> Result<CommandResult, String> {
@@ -544,7 +556,8 @@ pub fn run() {
             withdraw_cash,
             bank_deposit,
             bank_withdraw,
-            bank_repay
+            bank_repay,
+            repair_boat
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

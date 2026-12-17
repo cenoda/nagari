@@ -1,0 +1,32 @@
+{
+  "months": [
+    { "month": 1, "weights": [5, 15, 30, 35, 15] },
+    { "month": 2, "weights": [5, 18, 32, 32, 13] },
+    { "month": 3, "weights": [15, 30, 30, 20, 5] },
+    { "month": 4, "weights": [25, 35, 25, 12, 3] },
+    { "month": 5, "weights": [35, 35, 20, 8, 2] },
+    { "month": 6, "weights": [50, 35, 12, 2, 1] },
+    { "month": 7, "weights": [55, 32, 10, 2, 1] },
+    { "month": 8, "weights": [50, 33, 12, 3, 2] },
+    { "month": 9, "weights": [35, 35, 20, 8, 2] },
+    { "month": 10, "weights": [25, 35, 25, 12, 3] },
+    { "month": 11, "weights": [10, 25, 30, 25, 10] },
+    { "month": 12, "weights": [5, 18, 30, 33, 14] }
+  ],
+  "wind_chill": { "calm": 0, "breezy": 2, "choppy": 5, "rough": 9, "storm": 14 },
+  "fishing_penalty": { "calm": 0, "breezy": 5, "choppy": 15, "rough": 30 },
+  "travel_penalty_percent": { "calm": 0, "breezy": 10, "choppy": 25, "rough": 50, "storm": 80 },
+  "rough_return": { "stress": 3, "pain": 2, "health": 0 },
+  "storm_return": { "stress": 6, "pain": 5, "health": -5 },
+  "choppy_fail": { "stress": 2, "pain": 2 },
+  "rough_fail": { "stress": 4, "pain": 5 },
+  "forecast_accuracy": { "today": 90, "tomorrow": 80, "day_after": 65 },
+  "forecast_error_max": { "today": 1, "tomorrow": 1, "day_after": 2 },
+  "repair_cost_krw": 3000000,
+  "repair_days": 3,
+  "repair_handover_minutes": 30,
+  "shipyard_opens_hour": 8,
+  "shipyard_closes_hour": 18,
+  "fuel_cost_near_krw": 10000,
+  "fuel_cost_open_krw": 15000
+}

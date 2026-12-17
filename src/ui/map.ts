@@ -56,15 +56,29 @@ export function createMapController(deps: MapControllerDeps): MapController {
         svg("line", { x1: MAP_CENTER.x, y1: MAP_CENTER.y, x2: x, y2: y, class: "map-edge" }),
       );
 
+      const locked = exit.lockedReason !== null;
       const group = svg("g", {
-        class: exit.zoneName === view.zone.name ? "map-node" : "map-node map-node-other-zone",
+        class:
+          exit.zoneName === view.zone.name
+            ? `map-node${locked ? " map-node-locked" : ""}`
+            : `map-node map-node-other-zone${locked ? " map-node-locked" : ""}`,
       });
       group.append(
-        svg("title", {}, `${exit.zoneName} ${exit.name} · ${exit.estimatedMinutes}분`),
+        svg(
+          "title",
+          {},
+          locked
+            ? `${exit.zoneName} ${exit.name} · ${exit.lockedReason ?? ""}`
+            : `${exit.zoneName} ${exit.name} · ${exit.estimatedMinutes}분`,
+        ),
         svg("rect", { x: x - 4, y: y - 4, width: 8, height: 8, class: "map-dot" }),
         svg("text", { x, y: above ? y - 9 : y + 17, class: "map-label" }, exit.name),
       );
       group.addEventListener("click", () => {
+        if (locked) {
+          deps.showNotice(exit.lockedReason ?? "지금은 갈 수 없다.");
+          return;
+        }
         void deps.runCommand(() =>
           invoke<CommandResult>("perform_travel", { targetLocationId: exit.locationId }),
         );

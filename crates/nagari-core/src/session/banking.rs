@@ -290,10 +290,16 @@ impl GameSession {
             }
             _ => None,
         };
-        let boat_text = if finance.boat_owned {
-            "고장 난 채 선착장에 묶여 있다"
+        let boat_text = if !finance.boat_owned {
+            "팔렸다".to_string()
         } else {
-            "팔렸다"
+            match self.boat.status {
+                crate::sea::BoatStatus::Broken => "고장 난 채 선착장에 묶여 있다".to_string(),
+                crate::sea::BoatStatus::InRepair { ready_on } => {
+                    format!("수리 중이다 ({} 완료)", ready_on.short_label())
+                }
+                crate::sea::BoatStatus::Ready => "수리가 끝나 출항할 수 있다".to_string(),
+            }
         };
         FinanceView {
             account_krw: finance.account_krw,
@@ -303,7 +309,7 @@ impl GameSession {
             level,
             next_payment_text,
             deadline_text,
-            boat_text: boat_text.to_string(),
+            boat_text,
             credit_text: finance
                 .credit_recorded
                 .then(|| "연체 기록이 올라가 있다".to_string()),

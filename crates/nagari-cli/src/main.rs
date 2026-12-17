@@ -263,6 +263,10 @@ impl Runner {
                 Ok(view) => self.emit_view(out, &view)?,
                 Err(error) => self.emit_error(out, &error.to_string())?,
             },
+            Command::Repair => match self.session.repair_boat() {
+                Ok(view) => self.emit_view(out, &view)?,
+                Err(error) => self.emit_error(out, &error.to_string())?,
+            },
             Command::LeaveHospital => {
                 let view = self.session.discharge();
                 self.emit_view(out, &view)?;

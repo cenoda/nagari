@@ -256,6 +256,10 @@ fn sleep_keeps_weather_and_hunger_ticks_and_reports_them() {
     let mut s = session(80);
     s.clock = GameDateTime::new(2007, 3, 1, 22, 0).unwrap();
     s.minutes_until_weather_change = 10;
+    // 22시 칸에 비가 오도록 정해 날씨 변화를 보장한다.
+    set_weather_tenths(&mut s, WeatherKind::Clear, 100);
+    s.weather.wet_day = true;
+    s.weather.precip_mask = 1 << 5;
     s.player.vitals.fatigue = 50;
     let hunger_before = s.player.vitals.hunger;
     s.perform_sleep(60).unwrap();

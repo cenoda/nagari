@@ -2,6 +2,8 @@ mod activities;
 mod banking;
 mod equipment;
 mod physiology;
+mod sea;
+mod sea_balance;
 
 use super::text::{
     direction_particle, object_particle, skill_label, subject_particle, topic_particle,
@@ -521,8 +523,8 @@ fn full_map_lists_every_zone_and_marks_current_and_playable() {
     };
     assert!(find(&view, "village").current);
     assert_eq!(view.zones.iter().filter(|zone| zone.current).count(), 1);
-    assert_eq!(view.zones.iter().filter(|zone| zone.playable).count(), 3);
-    assert!(!find(&view, "sea").playable);
+    assert_eq!(view.zones.iter().filter(|zone| zone.playable).count(), 4);
+    assert!(find(&view, "sea").playable);
 
     session.travel("village_hall").unwrap();
     let view = session.view();

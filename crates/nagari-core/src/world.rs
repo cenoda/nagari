@@ -34,6 +34,21 @@ pub struct LocationDef {
     /// 수협 창구가 있는 장소인지. 전체에서 많아야 하나다.
     #[serde(default)]
     pub bank_branch: bool,
+    /// 바닷바람이 닿는 해안 장소인지. 바다 날씨에 체온이 더 식는다.
+    #[serde(default)]
+    pub coastal: bool,
+    /// 배로 나가는 바다 장소인지. 바다 날씨에 체온이 더 식는다.
+    #[serde(default)]
+    pub sea: bool,
+    /// 항구 날씨 게시판이 있는 장소인지. 시간 없이 예보를 읽는다.
+    #[serde(default)]
+    pub weather_board: bool,
+    /// 여객선 부두인지. 결항 안내를 보여 준다.
+    #[serde(default)]
+    pub ferry_pier: bool,
+    /// 배 수리를 맡기는 장소인지.
+    #[serde(default)]
+    pub boat_repair: bool,
     /// 집 보관함. 보관함이 있는 장소는 전체에서 하나뿐이다.
     #[serde(default)]
     pub storage: Option<StorageDef>,
@@ -63,6 +78,9 @@ pub struct ConnectionDef {
     pub base_minutes: u32,
     /// 야외 이동 여부. 날씨 보정이 적용되는 기준이다.
     pub outdoor: bool,
+    /// 배로 오가는 해상 이동 여부. 출항 조건과 유류비를 따로 본다.
+    #[serde(default)]
+    pub sea_travel: bool,
 }
 
 /// 검증된 세계 지도.
@@ -192,6 +210,7 @@ impl World {
                     })?;
                 if reverse.base_minutes != connection.base_minutes
                     || reverse.outdoor != connection.outdoor
+                    || reverse.sea_travel != connection.sea_travel
                 {
                     return Err(format!(
                         "장소 '{location_id}'와 '{}'의 왕복 연결 정보가 서로 다르다",
@@ -309,6 +328,11 @@ mod tests {
             sheltered: false,
             sleep_spot: false,
             bank_branch: false,
+            coastal: false,
+            sea: false,
+            weather_board: false,
+            ferry_pier: false,
+            boat_repair: false,
             storage: None,
             connections,
         }
@@ -319,6 +343,7 @@ mod tests {
             to: to.to_string(),
             base_minutes: 5,
             outdoor: true,
+            sea_travel: false,
         }
     }
 
@@ -421,6 +446,24 @@ mod tests {
             vec![
                 location("home", "village", vec![edge("hall")]),
                 location("hall", "village", vec![]),
+            ],
+            "home",
+            "home",
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn rejects_sea_travel_mismatch_on_a_round_trip() {
+        let mut land = edge("hall");
+        land.sea_travel = false;
+        let mut sea = edge("home");
+        sea.sea_travel = true;
+        let result = World::new(
+            vec![zone("village")],
+            vec![
+                location("home", "village", vec![land]),
+                location("hall", "village", vec![sea]),
             ],
             "home",
             "home",

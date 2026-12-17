@@ -1,6 +1,7 @@
 // `nagari-core`의 GameView DTO와 1:1로 대응하는 타입. UI는 이 값을 표시만 한다.
 
 export type WeatherKind = "clear" | "cloudy" | "rain" | "snow" | "windy";
+export type SeaState = "calm" | "breezy" | "choppy" | "rough" | "storm";
 export type PlayerGender = "male" | "female";
 export type LogKind = "system" | "travel" | "action" | "weather" | "danger";
 export type ChangeTone = "positive" | "negative" | "neutral";
@@ -22,6 +23,40 @@ export interface WeatherView {
   kind: WeatherKind;
   label: string;
   temperatureC: number;
+}
+
+export interface SeaView {
+  kind: SeaState;
+  label: string;
+}
+
+export interface BoatView {
+  label: string;
+}
+
+export interface RepairView {
+  costKrw: number;
+  repairDays: number;
+  handoverMinutes: number;
+  opensHour: number;
+  closesHour: number;
+  open: boolean;
+  closedReason: string | null;
+  canRepair: boolean;
+  blockedReason: string | null;
+}
+
+export interface HarborBoardView {
+  seaLabel: string;
+  nearDeparture: string;
+  openDeparture: string;
+  todayForecast: string;
+  tomorrowForecast: string;
+}
+
+export interface FerryView {
+  cancelled: boolean;
+  text: string;
 }
 
 export interface ZoneView {
@@ -75,6 +110,8 @@ export interface ExitView {
   baseMinutes: number;
   estimatedMinutes: number;
   outdoor: boolean;
+  lockedReason: string | null;
+  fuelCostKrw: number | null;
 }
 
 export interface ActionView {
@@ -188,6 +225,11 @@ export interface GameView {
   status: GameStatus;
   statusLabel: string;
   weather: WeatherView;
+  sea: SeaView;
+  boat: BoatView;
+  repair: RepairView | null;
+  harborBoard: HarborBoardView | null;
+  ferry: FerryView | null;
   zone: ZoneView;
   zones: ZoneMapView[];
   location: LocationView;

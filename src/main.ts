@@ -10,6 +10,7 @@ import { createInventoryController } from "./ui/inventory.ts";
 import { createLogController } from "./ui/log.ts";
 import { createMapController } from "./ui/map.ts";
 import { createSaveController } from "./ui/save.ts";
+import { createSeaController } from "./ui/sea.ts";
 import { renderVitals } from "./ui/vitals.ts";
 
 const app = requireElement<HTMLDivElement>("app");
@@ -53,6 +54,7 @@ const saveUi = createSaveController({ isBusy, setBusy, runCommand, showNotice, h
 const inventoryUi = createInventoryController({ isBusy, runCommand });
 const financeUi = createFinanceController({ isBusy, runCommand });
 const choicesUi = createChoicesController({ isBusy, runCommand });
+const seaUi = createSeaController({ isBusy, runCommand });
 const logUi = createLogController();
 
 function renderStatus(status: GameStatus, label: string): void {
@@ -65,7 +67,7 @@ function render(view: GameView): void {
   ui.time.textContent = view.timeText;
   ui.date.textContent = `${view.dateText} · ${view.seasonLabel}`;
   ui.daylight.textContent = `${view.daylightLabel} · ${view.sunriseText} · ${view.sunsetText}`;
-  ui.weatherText.textContent = `${view.weather.label} ${view.weather.temperatureC}°C`;
+  ui.weatherText.textContent = `${view.weather.label} ${view.weather.temperatureC}°C · ${view.sea.label}`;
   ui.weatherIcon.src = `/art/ui/weather_${view.weather.kind}.png`;
   ui.weatherIcon.hidden = false;
   ui.weather.dataset["kind"] = view.weather.kind;
@@ -82,6 +84,7 @@ function render(view: GameView): void {
   renderStatus(view.status, view.statusLabel);
   renderVitals(view.player.vitals);
   financeUi.render(view.finance);
+  seaUi.render(view);
   inventoryUi.renderEquipment(view.equipped);
   mapUi.renderMinimap(view);
   if (choicesUi.isSleepOpen()) {
@@ -111,6 +114,7 @@ function setBusy(value: boolean): void {
   choicesUi.setBusy(value);
   inventoryUi.setBusy(value);
   financeUi.setBusy(value);
+  seaUi.setBusy(value);
 }
 
 async function runCommand(command: () => Promise<CommandResult>): Promise<boolean> {

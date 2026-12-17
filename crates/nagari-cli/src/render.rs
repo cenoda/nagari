@@ -21,12 +21,14 @@ pub fn render_view(view: &GameView) -> String {
     );
     let _ = writeln!(
         out,
-        "날씨: {} {}°C | 소지금: {}원 | 상태: {}",
+        "날씨: {} {}°C | 바다: {} | 소지금: {}원 | 상태: {}",
         view.weather.label,
         view.weather.temperature_c,
+        view.sea.label,
         format_krw(view.player.money_krw),
         view.status_label,
     );
+    let _ = writeln!(out, "배: {}", view.boat.label);
     let _ = writeln!(
         out,
         "위치: {} > {} ({})",
@@ -79,6 +81,37 @@ pub fn render_view(view: &GameView) -> String {
             .unwrap_or("열림 (bank-deposit, bank-withdraw, repay <금액>)");
         let _ = writeln!(out, "창구: {state}");
     }
+    if let Some(board) = &view.harbor_board {
+        let _ = writeln!(
+            out,
+            "항구 게시판 ({}): {} | {} | {} | {}",
+            board.sea_label,
+            board.near_departure,
+            board.open_departure,
+            board.today_forecast,
+            board.tomorrow_forecast,
+        );
+    }
+    if let Some(ferry) = &view.ferry {
+        let _ = writeln!(out, "여객선: {}", ferry.text);
+    }
+    if let Some(repair) = &view.repair {
+        let mut parts = vec![
+            format!("수리비 {}원", format_krw(repair.cost_krw)),
+            format!("{}일", repair.repair_days),
+            format!("{:02}:00-{:02}:00", repair.opens_hour, repair.closes_hour),
+        ];
+        if let Some(reason) = repair.closed_reason.as_deref() {
+            parts.push(reason.to_string());
+        }
+        if let Some(reason) = repair.blocked_reason.as_deref() {
+            parts.push(reason.to_string());
+        }
+        if repair.can_repair {
+            parts.push("수리 가능 (repair)".to_string());
+        }
+        let _ = writeln!(out, "배 수리: {}", parts.join(" | "));
+    }
 
     // 직전 턴 결과 및 변화
     if !view.latest_events.is_empty() {
@@ -106,9 +139,16 @@ pub fn render_view(view: &GameView) -> String {
             } else {
                 format!("{}분(기본 {}분)", exit.estimated_minutes, exit.base_minutes)
             };
+            let mut suffix = String::new();
+            if let Some(fuel) = exit.fuel_cost_krw {
+                suffix.push_str(&format!(" [유류비 {}원]", format_krw(fuel)));
+            }
+            if let Some(reason) = &exit.locked_reason {
+                suffix.push_str(&format!(" [막힘: {reason}]"));
+            }
             let _ = writeln!(
                 out,
-                "  - {} : {} ({time}, {env})",
+                "  - {} : {} ({time}, {env}){suffix}",
                 exit.location_id, exit.name
             );
         }

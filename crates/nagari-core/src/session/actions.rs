@@ -32,6 +32,10 @@ impl GameSession {
                 to: target_location_id.to_string(),
             })?
             .clone();
+        let gate = self.sea_gate(&self.location, target_location_id);
+        if let Some(reason) = gate.as_ref().and_then(|gate| gate.block_reason.clone()) {
+            return Err(SessionError::SeaBlocked { reason });
+        }
 
         let minutes = action::modified_minutes(
             connection.base_minutes,
@@ -39,22 +43,35 @@ impl GameSession {
             self.weather.kind,
             &self.player.vitals,
         );
+        let minutes = self.sea_scaled_minutes(connection.sea_travel, minutes);
         let origin_name = self.location_name(&self.location);
         let destination_name = self.location_name(target_location_id);
 
         let before = self.capture_snapshot();
         self.latest_events.clear();
         self.turn += 1;
+        let from = self.location.clone();
+        if let Some(gate) = &gate {
+            self.player.money_krw -= gate.fuel_krw;
+        }
         self.walking_outdoors = connection.outdoor;
         self.traveling = true;
         self.advance_minutes(minutes);
         self.traveling = false;
         self.walking_outdoors = false;
         self.location = target_location_id.to_string();
+        let how = if connection.sea_travel {
+            "배로 이동했다"
+        } else {
+            "걸어 이동했다"
+        };
         self.push_log(
             LogKind::Travel,
-            format!("{origin_name}에서 {destination_name}까지 {minutes}분 걸어 이동했다."),
+            format!("{origin_name}에서 {destination_name}까지 {minutes}분 {how}."),
         );
+        if connection.sea_travel && super::sea::is_inbound_sea_leg(&from, target_location_id) {
+            self.apply_sea_return_hazard();
+        }
         self.supply_hall_underwear();
         self.check_emergency();
         self.latest_changes = self.build_changes(&before, minutes);
@@ -85,6 +102,9 @@ impl GameSession {
                 action: definition.name,
                 reason,
             });
+        }
+        if let Some(reason) = self.sea_blocked_reason(&definition) {
+            return Err(SessionError::SeaBlocked { reason });
         }
         if let Some(reason) = self.cooldown_reason(&definition) {
             return Err(SessionError::ActionCooldown {
@@ -128,18 +148,21 @@ impl GameSession {
             self.weather.kind,
             &self.player.vitals,
         );
-        let chance =
-            action::success_chance_adjusted(&definition, &self.player, self.condition_adjustment());
+        let chance = action::success_chance_adjusted(
+            &definition,
+            &self.player,
+            self.condition_adjustment(&definition),
+        );
         let dice = self.rng.roll_percent(chance);
         let outcome = if dice.success {
             &definition.success
         } else {
             &definition.failure
         };
-        let caught = if dice.success {
-            self.roll_catch(&definition)
+        let catches = if dice.success {
+            self.roll_catches(&definition)
         } else {
-            None
+            Vec::new()
         };
         let mut text = format!(
             "{} — 성공 확률 {}%, 판정 {} ({}). {}",
@@ -165,16 +188,10 @@ impl GameSession {
         // 재료는 성공·실패 모두 쓴다. 판정이 끝난 뒤에 가장 낮은 uid부터 뺀다.
         self.consume_ingredients(&definition);
         let mut notes = self.apply_outcome(&definition.id, outcome);
-        if let Some(caught) = caught {
-            let name = self.item_name(&caught);
-            let (taken, _) = self.add_carried_up_to(&caught, 1);
-            if taken > 0 {
-                notes.push(format!("{name} 한 마리를 낚았다."));
-            } else {
-                notes.push(format!(
-                    "{name} 한 마리를 낚았지만 가방이 가득 차 두고 왔다."
-                ));
-            }
+        self.apply_sea_mishap(&definition, dice.success);
+        notes.extend(self.catch_notes(&catches));
+        if !definition.broadcast_windows.is_empty() {
+            notes.extend(self.forecast_log_lines());
         }
         self.advance_minutes(minutes);
         if definition.cooldown_days > 0 {
@@ -252,12 +269,13 @@ impl GameSession {
         Ok(self.view())
     }
 
-    /// 생체리듬·피로·몸 상태에 따른 판정 보정 합계. 목록과 판정이 함께 쓴다.
+    /// 생체리듬·피로·몸 상태·바다 날씨에 따른 판정 보정 합계. 목록과 판정이 함께 쓴다.
     /// 감소 폭은 `balance.json`의 최대치를 넘지 않는다.
-    pub(super) fn condition_adjustment(&self) -> i32 {
+    pub(super) fn condition_adjustment(&self, definition: &ActionDef) -> i32 {
         let total = self.body_condition_penalty()
             + rhythm_band(self.rhythm_hundredths).check_points
-            + fatigue_penalty(self.player.vitals.fatigue);
+            + fatigue_penalty(self.player.vitals.fatigue)
+            + self.sea_chance_adjustment(definition);
         total.max(-self.balance.condition.max_penalty)
     }
 
@@ -367,8 +385,11 @@ impl GameSession {
         }
     }
 
-    /// 목록에 잠금 사유를 붙인다. 쿨다운이 먼저고, 다음이 재료 부족, 다음이 가방 자리다.
+    /// 목록에 잠금 사유를 붙인다. 폭풍이 먼저고, 다음이 쿨다운·재료 부족·가방 자리다.
     pub(super) fn blocked_reason(&self, definition: &ActionDef) -> Option<String> {
+        if let Some(reason) = self.sea_blocked_reason(definition) {
+            return Some(reason);
+        }
         if let Some(reason) = self.cooldown_reason(definition) {
             return Some(reason);
         }
@@ -432,20 +453,6 @@ impl GameSession {
                 }
             }
         }
-    }
-
-    /// 성공한 행동의 어획표를 굴려 잡힌 물고기 id를 돌려준다.
-    pub(super) fn roll_catch(&mut self, definition: &ActionDef) -> Option<String> {
-        if definition.catch_table.is_empty() {
-            return None;
-        }
-        let weights = definition.catch_weights(&self.player);
-        let index = if weights.iter().all(|weight| *weight == 0) {
-            0
-        } else {
-            self.rng.pick_weighted(&weights)
-        };
-        definition.catch_table.get(index).map(|row| row.id.clone())
     }
 
     pub(super) fn apply_outcome(

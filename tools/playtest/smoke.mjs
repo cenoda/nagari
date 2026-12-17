@@ -180,6 +180,45 @@ async function main() {
       );
     }
 
+    // 5b. Phase 9 바다 날씨·배 수리 UI 검증
+    const seaLabels = ["잔잔함", "너울", "풍랑", "높은 파도", "폭풍"];
+    const weatherText = (await session.page.locator("#status-weather-text").textContent()) ?? "";
+    assert.ok(
+      seaLabels.some((label) => weatherText.includes(label)),
+      `상단 날씨에 바다 상태가 보여야 한다: ${weatherText}`,
+    );
+    const boatText = (await session.page.locator("#boat-status").textContent()) ?? "";
+    assert.match(boatText, /배: 고장/, "왼쪽 열에 배 상태가 보여야 한다");
+
+    await session.clickChoice("어선 선착장");
+    await session.page.locator("#harbor-board").waitFor({ state: "visible" });
+    const boardRows = await session.page.locator("#harbor-board-list li").count();
+    assert.equal(boardRows, 4, "항구 게시판에 바다·출항·예보 4줄이 보여야 한다");
+    const dockSnapshot = await session.snapshot();
+    const nearSea = dockSnapshot.exits.find((choice) => choice.label === "앞바다");
+    assert.ok(nearSea, "갈 곳에 앞바다가 있어야 한다");
+    assert.equal(nearSea.disabled, true, "고장 난 배로는 앞바다가 잠겨야 한다");
+    assert.ok(nearSea.warning.length > 0, "앞바다 잠금 사유가 보여야 한다");
+
+    await session.clickChoice("여객선 부두");
+    await session.page.locator("#ferry-notice").waitFor({ state: "visible" });
+    const ferryText = (await session.page.locator("#ferry-notice").textContent()) ?? "";
+    assert.match(ferryText, /여객선/, "부두에 여객선 안내가 보여야 한다");
+
+    await session.clickChoice("어선 선착장");
+    await session.clickChoice("선박 수리소");
+    await session.page.locator("#boat-repair").waitFor({ state: "visible" });
+    assert.ok(
+      await session.page.locator("#repair-boat-button").isDisabled(),
+      "돈이 모자라 수리 버튼이 잠겨야 한다",
+    );
+    const closedVisible = await session.page.locator("#repair-closed").isVisible();
+    const blockedVisible = await session.page.locator("#repair-blocked").isVisible();
+    assert.ok(
+      closedVisible || blockedVisible,
+      "수리소 휴무 안내나 잠금 사유가 보여야 한다",
+    );
+
     // 6. 격리된 임시 저장 폴더에 자동 저장 파일이 기록되었는지 확인
     if (session.saveDir) {
       const autosavePath = path.join(session.saveDir, "autosave.json");

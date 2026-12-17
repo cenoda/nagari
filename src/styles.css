@@ -217,6 +217,11 @@ body {
   stroke-dasharray: 2 2;
 }
 
+.map-node-locked {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 .vitals {
   display: flex;
   flex-direction: column;
@@ -359,6 +364,37 @@ body {
   margin: 0.4rem 0;
   font-size: 0.85rem;
   color: var(--ink-soft);
+}
+
+/* 바다 날씨와 배 */
+
+.boat-status {
+  margin: 0.4rem 0 0;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+#harbor-board,
+#boat-repair {
+  margin-top: 1.2rem;
+}
+
+#harbor-board-list {
+  max-width: 28rem;
+}
+
+.ferry-notice {
+  margin: 1rem 0 0;
+  font-size: 0.9rem;
+}
+
+.ferry-notice[data-cancelled="true"] {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+#repair-boat-button {
+  margin-top: 0.6rem;
 }
 
 .panel-heading {

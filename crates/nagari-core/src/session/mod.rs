@@ -3,6 +3,7 @@
 mod actions;
 mod banking;
 mod inventory;
+mod sea;
 mod text;
 mod tick;
 mod view;
@@ -23,12 +24,14 @@ use crate::finance::{FinanceDef, FinanceState};
 use crate::item::{ItemSlot, Items};
 use crate::player::{Player, PlayerGender};
 use crate::rng::CoreRng;
+use crate::sea::{BoatState, SeaDef, SeaWeatherState};
 use crate::solar::SolarTerms;
 use crate::time::GameDateTime;
 use crate::weather::{Weather, WeatherKind, minutes_until_next_weather_slot};
 use crate::world::World;
 
 pub use self::banking::{BranchView, FinanceView};
+pub use self::sea::{BoatView, FerryView, HarborBoardView, RepairView, SeaView};
 use self::text::{object_particle, subject_particle, topic_particle};
 pub use self::view::{
     ActionView, ChangeView, ExitView, GameView, ItemView, LocationView, LogView, PlayerView,
@@ -196,6 +199,18 @@ pub enum SessionError {
     CannotSleepHere,
     /// 마친 뒤 일정 기간이 지나지 않아 다시 할 수 없는 일이다.
     ActionCooldown { action: String, reason: String },
+    /// 배 수리소가 있는 곳이 아니다.
+    NotAtShipyard,
+    /// 수리소가 닫혀 있다.
+    ShipyardClosed { reason: String },
+    /// 배가 없다.
+    NoBoat,
+    /// 배 수리가 진행 중이다.
+    BoatInRepair,
+    /// 배는 이미 수리되었다.
+    BoatAlreadyReady,
+    /// 바다 날씨·출항 조건 때문에 막혔다.
+    SeaBlocked { reason: String },
 }
 
 impl fmt::Display for SessionError {
@@ -321,6 +336,14 @@ impl fmt::Display for SessionError {
                     object_particle(action)
                 )
             }
+            SessionError::NotAtShipyard => {
+                write!(f, "선박 수리소에서만 배를 맡길 수 있다")
+            }
+            SessionError::ShipyardClosed { reason } => write!(f, "{reason}"),
+            SessionError::NoBoat => write!(f, "배가 없다"),
+            SessionError::BoatInRepair => write!(f, "수리가 진행 중이다"),
+            SessionError::BoatAlreadyReady => write!(f, "배는 이미 수리되었다"),
+            SessionError::SeaBlocked { reason } => write!(f, "{reason}"),
         }
     }
 }
@@ -479,6 +502,12 @@ pub struct GameSession {
     pub(crate) action_cooldowns: BTreeMap<String, i64>,
     /// 수협 통장과 배 대출.
     pub(crate) finance: FinanceState,
+    /// 바다 날씨 수치.
+    pub(crate) sea_def: SeaDef,
+    /// 바다 날씨 상태.
+    pub(crate) sea: SeaWeatherState,
+    /// 배 수리 상태. 소유 여부는 `finance.boat_owned`이 원본이다.
+    pub(crate) boat: BoatState,
 }
 
 impl GameSession {
@@ -504,10 +533,12 @@ impl GameSession {
             climate,
             balance,
             finance: finance_def,
+            sea: sea_def,
         } = content;
         let finance = FinanceState::opening(&finance_def, start.date());
         let mut rng = CoreRng::from_seed(seed);
         let weather = Weather::initial(&climate, &start, &mut rng);
+        let sea = SeaWeatherState::initial(&mut rng, &sea_def, &climate, &start, &weather);
         let location = world.start_location().to_string();
         let location_name = world
             .location(&location)
@@ -557,6 +588,9 @@ impl GameSession {
             night_away_minutes: 0,
             action_cooldowns: BTreeMap::new(),
             finance,
+            sea_def,
+            sea,
+            boat: BoatState::default(),
         };
 
         let opening = format!(

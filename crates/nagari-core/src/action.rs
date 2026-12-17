@@ -52,6 +52,18 @@ pub struct ActionDef {
     /// 성공 판정 뒤에 한 번 더 굴리는 어획표. 비어 있으면 아무것도 더 주지 않는다.
     #[serde(default)]
     pub catch_table: Vec<CatchRow>,
+    /// 어획표를 굴리는 횟수의 하한. 생략하면 1이다.
+    #[serde(default = "default_catch_count")]
+    pub catch_count_min: u32,
+    /// 어획표를 굴리는 횟수의 상한. 생략하면 1이다.
+    #[serde(default = "default_catch_count")]
+    pub catch_count_max: u32,
+    /// 참이면 바다 날씨에 성공 확률이 깎이고 폭풍에는 막힌다.
+    #[serde(default)]
+    pub sea_affected: bool,
+    /// 일기예보처럼 정해진 시간대에만 여는 행동의 `[여는 시, 닫는 시)` 목록.
+    #[serde(default)]
+    pub broadcast_windows: Vec<(u32, u32)>,
     /// 이 행동을 하려면 들고 있어야 하는 물건. 착용한 물건은 세지 않는다.
     #[serde(default)]
     pub requires_item: Option<ItemCount>,
@@ -71,9 +83,20 @@ pub struct ActionDef {
     pub failure: ActionOutcome,
 }
 
+/// 어획 횟수의 기본값. 기존 행동은 한 마리씩 낚는다.
+const fn default_catch_count() -> u32 {
+    1
+}
+
 impl ActionDef {
     /// 주어진 시각(0~23)에 이 행동을 할 수 있는지. 시각 제한이 없으면 늘 열려 있다.
     pub fn is_open_at(&self, hour: u32) -> bool {
+        if !self.broadcast_windows.is_empty() {
+            return self
+                .broadcast_windows
+                .iter()
+                .any(|(opens, closes)| *opens <= hour && hour < *closes);
+        }
         match (self.opens_at_hour, self.closes_at_hour) {
             (Some(opens), Some(closes)) => opens <= hour && hour < closes,
             _ => true,
@@ -84,6 +107,15 @@ impl ActionDef {
     pub fn closed_reason(&self, hour: u32) -> Option<String> {
         if self.is_open_at(hour) {
             return None;
+        }
+        if !self.broadcast_windows.is_empty() {
+            let windows = self
+                .broadcast_windows
+                .iter()
+                .map(|(opens, closes)| format!("{opens:02}–{closes:02}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Some(format!("예보 방송 시간이 아니다 ({windows}시)"));
         }
         self.opens_at_hour
             .map(|opens| format!("{opens:02}:00에 연다"))
@@ -334,6 +366,10 @@ mod tests {
             base_success_chance: base_chance,
             chance_modifiers: modifiers,
             catch_table: Vec::new(),
+            catch_count_min: 1,
+            catch_count_max: 1,
+            sea_affected: false,
+            broadcast_windows: Vec::new(),
             requires_item: None,
             ingredients: Vec::new(),
             opens_at_hour: None,

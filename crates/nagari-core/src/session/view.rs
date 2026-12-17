@@ -13,6 +13,7 @@ use crate::world::MapPosition;
 
 use super::actions::sleep_options;
 use super::banking::FinanceView;
+use super::sea::{BoatView, FerryView, HarborBoardView, RepairView, SeaView};
 use super::text::{format_signed, format_signed_krw, skill_label};
 use super::{ChangeTone, GameSession, GameStatus, LogEntry, LogKind, TurnSnapshot, VIEW_LOG_LIMIT};
 
@@ -64,22 +65,33 @@ impl GameSession {
             self.world
                 .exits(&self.location)
                 .into_iter()
-                .map(|(target, connection)| ExitView {
-                    location_id: target.id.clone(),
-                    name: target.name.clone(),
-                    zone_name: self
-                        .world
-                        .zone(&target.zone_id)
-                        .map_or_else(String::new, |zone| zone.name.clone()),
-                    map: target.map,
-                    base_minutes: connection.base_minutes,
-                    estimated_minutes: action::modified_minutes(
-                        connection.base_minutes,
-                        connection.outdoor,
-                        self.weather.kind,
-                        &self.player.vitals,
-                    ),
-                    outdoor: connection.outdoor,
+                .map(|(target, connection)| {
+                    let gate = self.sea_gate(&self.location, &target.id);
+                    let estimated = self.sea_scaled_minutes(
+                        connection.sea_travel,
+                        action::modified_minutes(
+                            connection.base_minutes,
+                            connection.outdoor,
+                            self.weather.kind,
+                            &self.player.vitals,
+                        ),
+                    );
+                    ExitView {
+                        location_id: target.id.clone(),
+                        name: target.name.clone(),
+                        zone_name: self
+                            .world
+                            .zone(&target.zone_id)
+                            .map_or_else(String::new, |zone| zone.name.clone()),
+                        map: target.map,
+                        base_minutes: connection.base_minutes,
+                        estimated_minutes: estimated,
+                        outdoor: connection.outdoor,
+                        locked_reason: gate.as_ref().and_then(|gate| gate.block_reason.clone()),
+                        fuel_cost_krw: gate
+                            .as_ref()
+                            .and_then(|gate| (gate.fuel_krw > 0).then_some(gate.fuel_krw)),
+                    }
                 })
                 .collect()
         } else {
@@ -112,7 +124,7 @@ impl GameSession {
                     success_chance: action::success_chance_adjusted(
                         definition,
                         &self.player,
-                        self.condition_adjustment(),
+                        self.condition_adjustment(definition),
                     ),
                 })
                 .collect()
@@ -192,6 +204,11 @@ impl GameSession {
                 label: self.weather.kind.label().to_string(),
                 temperature_c: self.ambient_temperature_c(),
             },
+            sea: self.sea_view(),
+            boat: self.boat_view(),
+            repair: self.repair_view(can_act),
+            harbor_board: self.harbor_board_view(),
+            ferry: self.ferry_view(),
             zone,
             zones,
             location,
@@ -531,6 +548,14 @@ pub struct GameView {
     pub status: GameStatus,
     pub status_label: String,
     pub weather: WeatherView,
+    pub sea: SeaView,
+    pub boat: BoatView,
+    /// 배 수리. 수리소가 있는 곳에서만 값이 있다.
+    pub repair: Option<RepairView>,
+    /// 항구 날씨 게시판. 게시판이 있는 곳에서만 값이 있다.
+    pub harbor_board: Option<HarborBoardView>,
+    /// 여객선 결항 안내. 여객선 부두에서만 값이 있다.
+    pub ferry: Option<FerryView>,
     pub zone: ZoneView,
     /// 전체 지도에 그릴 모든 구역.
     pub zones: Vec<ZoneMapView>,
@@ -632,6 +657,10 @@ pub struct ExitView {
     pub base_minutes: u32,
     pub estimated_minutes: u32,
     pub outdoor: bool,
+    /// 출항 통제 같은 잠금 사유. 막히지 않으면 `null`이다.
+    pub locked_reason: Option<String>,
+    /// 출항 유류비(원). 해상 이동이 아니면 `null`이다.
+    pub fuel_cost_krw: Option<i64>,
 }
 
 /// 행동 선택지.
